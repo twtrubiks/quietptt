@@ -61,6 +61,12 @@ sealed interface Page {
     data class TalkMenu(override val screen: Screen) : Page
 
     /**
+     * 使用者名單（【休閒聊天區】的「線上使用者列表」，pttbbs `talk.c` 的 `userlist`／`draw_pickup`；照原始碼與 BePTT 寫的，沒有真機畫面）：
+     * 第 0 列「【休閒聊天】」是列全部的人，「【好友列表】」（[friendsOnly]）只列好友，按 `f` 切換；`p` 切換自己的呼叫器、左鍵離開。
+     */
+    data class UserList(override val screen: Screen, val friendsOnly: Boolean = false) : Page
+
+    /**
      * 主選單 `u` Enter 的【個人設定區】，和它裡面「【個人檔案】」那一項的選單（編輯簽名檔在這裡；pttbbs `userlist`、`myfilelist`；照原始碼寫的）。
      * 兩層都是這個 Page：按左鍵就往主選單退一層，要分哪一層看畫面上有哪些項目。
      */

@@ -60,6 +60,10 @@ object ScreenParser {
             title.startsWith("【私人信件區】") -> Page.MailMenu(screen, noMail = bottom.contains("您沒有來信"))
             // 主選單 t Enter（pttbbs `talklist`，選單的標題是「Talk 【 休閒聊天區 】」裡【】的字；照原始碼寫的）
             title.startsWith("【休閒聊天區】") -> Page.TalkMenu(screen)
+            // 使用者名單（pttbbs `draw_pickup` 的 `showtitle`：列全部是「休閒聊天」、只列好友是「好友列表」；照原始碼與 BePTT 寫的）。
+            // 「【休閒聊天區】」是上面的選單，多一個「區」
+            title.startsWith("【休閒聊天】") -> Page.UserList(screen)
+            title.startsWith("【好友列表】") -> Page.UserList(screen, friendsOnly = true)
             // 主選單 u Enter（pttbbs `userlist`：「User 【 個人設定區 】」）與裡面的「My Files 【個人檔案】」（`myfilelist`）；照原始碼寫的
             title.startsWith("【個人設定區】") || title.startsWith("【個人檔案】") -> Page.UserMenu(screen)
             // 寄信、回信（pttbbs `mail.c` 的 `vs_hdr`：「【站內寄信】」「【回  信】」「【群組信件】」；照原始碼寫的）
@@ -126,13 +130,32 @@ object ScreenParser {
     }
 
     /**
+     * 使用者名單（[Page.UserList]）上 [id] 那一列的呼叫器狀態；畫面上沒有那個人回 null。
+     * pttbbs `draw_pickup` 一列是「序號、呼叫器記號（`pagerchar`「* -Wf」）、隱身記號、代號（13 格）、暱稱…」：
+     * 找代號（前後不是英數字，不分大小寫；只看前 [USER_LIST_ID_COLS] 欄，暱稱裡寫了代號的不算）在第 3 列到倒數第 2 列的哪一列，
+     * 看代號前面兩格有沒有「*」「-」「W」「f」；都沒有就是打開。**照原始碼與 BePTT 寫的，沒有真機畫面**。
+     */
+    fun pagerOf(screen: Screen, id: String): PagerMode? {
+        if (id.isBlank()) return null
+        val wanted = Regex("""(?<![A-Za-z0-9])${Regex.escape(id)}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
+        for (row in USER_LIST_FIRST_ROW until screen.rows - 1) {
+            val head = screen.text(row, 0, USER_LIST_ID_COLS)
+            val at = wanted.find(head)?.range?.first ?: continue
+            // 代號前面都是 ASCII（序號與記號），字元位置就是欄位
+            val marks = head.substring((at - 2).coerceAtLeast(0), at)
+            return PagerMode.entries.firstOrNull { it.mark != ' ' && it.mark in marks } ?: PagerMode.ON
+        }
+        return null
+    }
+
+    /**
      * 標題列有沒有寫「你有新信件」（pttbbs `menu.c` 的 `redraw_title`：`ISNEWMAIL` 時把中間那格的字換成紅底閃爍的「你有新信件」，照原始碼寫的）。
      * 中間那格平常是「批踢踢實業坊」，文章列表是板的中文名稱；左邊的【】、右邊的「看板《》」不變，[parse] 照樣認得出是哪一頁。
      * 只有第 0 列是標題列的頁回 true／false：主選單、看板列表、分類看板、私人信件區、休閒聊天區、個人設定區、信箱、文章列表。
      * 其他頁（文章內文、提示、編輯器、認不出來的）第 0 列不是標題列，回 null（看不出來）。
      */
     fun newMail(page: Page): Boolean? = when (page) {
-        is Page.MainMenu, is Page.Favorites, is Page.ClassRoot, is Page.MailMenu, is Page.TalkMenu, is Page.UserMenu, is Page.MailList, is Page.ArticleList ->
+        is Page.MainMenu, is Page.Favorites, is Page.ClassRoot, is Page.MailMenu, is Page.TalkMenu, is Page.UserList, is Page.UserMenu, is Page.MailList, is Page.ArticleList ->
             page.screen.lines.first().contains("你有新信件")
         else -> null
     }
@@ -580,6 +603,12 @@ object ScreenParser {
 
     /** 列表從第 3 列（0 起算）開始：第 0 列標題、第 1 列說明、第 2 列欄位名稱。 */
     private const val LIST_FIRST_ROW = 3
+
+    /** 使用者名單第 0 列標題、第 1 列人數、第 2 列欄名，第 3 列起一列一個人（pttbbs `draw_pickup`）。 */
+    private const val USER_LIST_FIRST_ROW = 3
+
+    /** 使用者名單一列的序號、記號、代號在前面這幾欄裡（序號 7 格、空一格、記號 2 格、代號 13 格），後面是暱稱。 */
+    private const val USER_LIST_ID_COLS = 24
 
     /** 【分類看板】根目錄第 1～6 列是圖（`header_lines = 7`），列表從第 7 列開始。 */
     private const val CLASS_FIRST_ROW = 7

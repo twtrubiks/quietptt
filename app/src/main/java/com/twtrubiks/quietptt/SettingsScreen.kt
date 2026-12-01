@@ -42,14 +42,16 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.twtrubiks.quietptt.core.ptt.PagerMode
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.SignatureFile
 
 /**
- * 設定：一列一個項目（標題、下面一行灰色的說明），分成「外觀」「連線與登入」「發文」「資料」「帳號」「關於」六段。
+ * 設定：一列一個項目（標題、下面一行灰色的說明），分成「外觀」「連線與登入」「發文」「水球」「資料」「帳號」「關於」七段。
  * 開關的在右邊放 Switch（點整列都算）；幾個選一個的右邊寫現在選的那個，點了跳對話框挑（「預設簽名檔」也是）；「預設內文」「文末文字」點了跳對話框打。
  * 登入著的時候（[account] 不是 null）「帳號」那段多一列「登出」，說明寫目前登入的帳號；
- * 「預設簽名檔」的對話框用 [session] 把 PTT 上的簽名檔讀來預覽（[DefaultSignatureDialog]），沒登入就只有選項。
+ * 「預設簽名檔」的對話框用 [session] 把 PTT 上的簽名檔讀來預覽（[DefaultSignatureDialog]），沒登入就只有選項；
+ * 「呼叫器」用 [session] 讀、改 PTT 上的狀態（[PagerDialog]），沒登入整列變淡。
  * 這裡沒有、以後也不會有的：遙測開關（因為沒有遙測）、背景通知、前景服務。
  */
 @Composable
@@ -67,6 +69,10 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
     val signatureLoading = remember(session) { Action() }
     var signatureFiles by remember(session) { mutableStateOf<List<SignatureFile>?>(null) }
     var confirmForget by rememberSaveable { mutableStateOf(false) }
+    // PTT 上的呼叫器：第一次打開「呼叫器」才讀，讀到的留到離開設定頁（或換了連線）
+    var choosingPager by rememberSaveable { mutableStateOf(false) }
+    val pagerAction = remember(session) { Action() }
+    var pagerMode by remember(session) { mutableStateOf<PagerMode?>(null) }
 
     fun open(url: String) {
         runCatching { uriHandler.openUri(url) }.onFailure { context.toast("打不開連結：$url") }
@@ -140,6 +146,16 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
                 onClick = { choosingSignature = true },
             )
 
+            SectionHeader("水球")
+            SettingRow(
+                "呼叫器",
+                if (session == null) "登入之後才能設定" else "誰可以丟水球給你；設定存在 PTT 上，別的地方登入也一樣",
+                "pager_row",
+                value = pagerMode?.label,
+                enabled = session != null,
+                onClick = { choosingPager = true },
+            )
+
             SectionHeader("資料")
             SettingRow(
                 "清除搜尋紀錄",
@@ -200,6 +216,21 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
                 choosingSignature = false
             },
             onDismiss = { choosingSignature = false },
+        )
+    }
+    if (choosingPager && session != null) {
+        PagerDialog(
+            mode = pagerMode,
+            action = pagerAction,
+            onLoad = { pagerAction.launch(container) { pagerMode = session.pager() } },
+            onSelect = { target ->
+                pagerAction.launch(container) {
+                    val now = session.setPager(target)
+                    pagerMode = now
+                    check(now == target) { "PTT 沒有切到「${target.label}」，現在是「${now.label}」" }
+                }
+            },
+            onDismiss = { choosingPager = false },
         )
     }
     if (confirmForget) {
@@ -510,6 +541,58 @@ private fun DefaultSignatureDialog(
             if (online) {
                 TextButton(onClick = onLoad, enabled = !loading.active, modifier = Modifier.testTag("default_signature_reload")) { Text("重新讀取") }
             }
+        },
+    )
+}
+
+/**
+ * 「呼叫器」的對話框：一打開就把 PTT 上現在的狀態讀來（[onLoad] 叫 `Session.pager`：終端會走到使用者名單，底下那一頁之後自己走回去），
+ * 讀的時候最上面轉圈。一個狀態一列（testTag 是 `pager_名字小寫`）、下面一行說明（[pagerNote]）；點了就叫 [onSelect]（`Session.setPager`），
+ * 切的時候也轉圈、每一列按不下去，切完圓點跟著 PTT 回的狀態走。讀不到、切不過去顯示原因，可以「重新讀取」。
+ */
+@Composable
+private fun PagerDialog(mode: PagerMode?, action: Action, onLoad: () -> Unit, onSelect: (PagerMode) -> Unit, onDismiss: () -> Unit) {
+    LaunchedEffect(Unit) {
+        if (mode == null) onLoad()
+    }
+    val note = MaterialTheme.typography.bodySmall
+    val faded = MaterialTheme.colorScheme.onSurfaceVariant
+    AlertDialog(
+        modifier = DialogTestTags,
+        onDismissRequest = onDismiss,
+        title = { Text("呼叫器") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                when {
+                    action.active -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("pager_loading")) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (mode == null) "正在讀取 PTT 上的呼叫器…" else "正在跟 PTT 確認…", style = note, color = faded)
+                    }
+                    action.error != null ->
+                        Text(action.error.orEmpty(), style = note, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("pager_error"))
+                }
+                for (entry in PagerMode.entries) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("pager_${entry.name.lowercase()}")
+                            .clickable(enabled = !action.active && entry != mode) { onSelect(entry) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = entry == mode, onClick = null, enabled = !action.active, modifier = Modifier.padding(8.dp))
+                        Column {
+                            Text(entry.label)
+                            Text(pagerNote(entry), style = note, color = faded)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("關閉") } },
+        dismissButton = {
+            TextButton(onClick = onLoad, enabled = !action.active, modifier = Modifier.testTag("pager_reload")) { Text("重新讀取") }
         },
     )
 }

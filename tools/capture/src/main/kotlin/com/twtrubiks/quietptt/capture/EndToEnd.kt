@@ -10,6 +10,7 @@ import com.twtrubiks.quietptt.core.ptt.ClassEntry
 import com.twtrubiks.quietptt.core.ptt.MailSummary
 import com.twtrubiks.quietptt.core.ptt.LoginResult
 import com.twtrubiks.quietptt.core.ptt.Page
+import com.twtrubiks.quietptt.core.ptt.PagerMode
 import com.twtrubiks.quietptt.core.ptt.PushType
 import com.twtrubiks.quietptt.core.ptt.SearchKind
 import com.twtrubiks.quietptt.core.ptt.UserInfo
@@ -274,7 +275,7 @@ private suspend fun jumps(
 
 /**
  * 長按推文「查詢 xxx」（[Session.queryUser]）：查自己、查文章作者、查一個不存在的代號，每次都要回到主選單。
- * 最後讀自己的簽名檔（[Session.signatures]，設定頁的預覽；只讀），也要回到主選單。
+ * 最後讀自己的簽名檔（[Session.signatures]，設定頁的預覽；只讀）、自己的呼叫器（[Session.pager]；只讀），也要回到主選單。
  * 欄位的值有上站時間、故鄉之類的，**只印標籤**跟對不對得上代號。
  */
 private suspend fun queries(
@@ -303,6 +304,10 @@ private suspend fun queries(
     val files = step("讀簽名檔") { session.signatures().map { it.number to it.lines.size } }
     say("  簽名檔（號碼 to 列數）：$files，回到主選單：${session.page is Page.MainMenu}")
     if (files !is List<*> || session.page !is Page.MainMenu) ok = false
+    // 設定頁「呼叫器」（[Session.pager]）：只讀，不按 p；失敗時 step 印出使用者名單的畫面
+    val pager = step("讀呼叫器") { session.pager() }
+    say("  呼叫器：${(pager as? PagerMode)?.label}，回到主選單：${session.page is Page.MainMenu}")
+    if (pager !is PagerMode || session.page !is Page.MainMenu) ok = false
     return ok
 }
 

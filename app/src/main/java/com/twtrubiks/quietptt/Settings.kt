@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import com.twtrubiks.quietptt.core.ptt.PagerMode
 
 /** 文末那段字沒有自己設的時候用這個（不寫手機型號）。 */
 const val DEFAULT_FOOTER_TEXT = "Sent from QuietPTT"
@@ -44,6 +45,15 @@ fun sentFromFooter(custom: String): String = "-----\n" + footerText(custom)
 fun sentFromLabel(custom: String): String {
     val lines = footerText(custom).lines()
     return "文末加上「${lines.first()}${if (lines.size > 1) "…" else ""}」"
+}
+
+/** 設定頁「呼叫器」每個狀態下面那行說明（pttbbs `my_write`、`my_talk` 的判斷）。 */
+fun pagerNote(mode: PagerMode): String = when (mode) {
+    PagerMode.ON -> "大家都可以丟水球、找你聊天"
+    PagerMode.OFF -> "水球照收；不是好友的不能找你聊天"
+    PagerMode.UNPLUGGED -> "誰都不能丟水球、找你聊天"
+    PagerMode.WATERPROOF -> "誰都不能丟水球給你"
+    PagerMode.FRIENDS -> "只收好友的水球"
 }
 
 /** 原始碼（設定頁「關於」）。 */

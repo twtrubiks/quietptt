@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -83,6 +84,9 @@ class Session(
 
     /** 上一次等到的畫面（已經確定畫完了）；畫面還是它的話，[awaitPage] 不用再等一次安靜。 */
     @Volatile private var settled: Screen? = null
+
+    /** 登入用的代號（[login] 記下來）：在使用者名單上找自己那一列用（[pager]）。 */
+    @Volatile private var account: String? = null
 
     /** 終端現在停著的搜尋結果是哪一次搜的（只有這裡會按鍵搜尋）；在整個列表上就是 null。 */
     private var currentSearch: ArticleSearch? = null
@@ -217,6 +221,7 @@ class Session(
         }
 
     private suspend fun loginFlow(account: String, password: String, kickOthers: Boolean): LoginResult {
+        this.account = account.trim()
         val accountPrompt = awaitPage { it is Page.Login }
         send(account + Keys.ENTER)
         // 代號送出之後，同一個畫面在代號下面多出「請輸入您的密碼」；在那之前最下面的提示還是代號那列（多了回顯）
@@ -662,7 +667,7 @@ class Session(
                 is Page.BoardNamePrompt -> press(Keys.BACKSPACE.repeat(p.typed.length) + Keys.ENTER, p) { it !is Page.BoardNamePrompt }
                 is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
-                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.MailList, is Page.TalkMenu, is Page.UserMenu ->
+                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
                 else -> throw UnexpectedScreenException("認不出現在的畫面，走不到私人信件區", p.screen)
             }
@@ -680,7 +685,7 @@ class Session(
                 is Page.BoardNamePrompt -> press(Keys.BACKSPACE.repeat(p.typed.length) + Keys.ENTER, p) { it !is Page.BoardNamePrompt }
                 is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
-                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserMenu ->
+                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
                 else -> throw UnexpectedScreenException("認不出現在的畫面，走不到分類看板", p.screen)
             }
@@ -710,7 +715,7 @@ class Session(
                 is Page.BoardNamePrompt -> press(Keys.BACKSPACE.repeat(p.typed.length) + Keys.ENTER, p) { it !is Page.BoardNamePrompt }
                 is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
-                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.TalkMenu, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
+                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
                 else -> throw UnexpectedScreenException("認不出現在的畫面，走不到信箱", p.screen)
             }
         }
@@ -1593,7 +1598,7 @@ class Session(
                 is Page.ArticleList, is Page.ArticleView -> press(Keys.LEFT, p) { it !is Page.Unknown }
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
                 // 分組討論區、信箱：左鍵一層一層退回主選單
-                is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
+                is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
                 // 認不出來的畫面不知道按了會怎樣：交給使用者在終端畫面處理
                 else -> throw UnexpectedScreenException("認不出現在的畫面，走不到我的最愛", p.screen)
             }
@@ -1681,7 +1686,7 @@ class Session(
                     press(Keys.ENTER, p) { it !is Page.Unknown }
                 }
                 // 信箱、休閒聊天區：左鍵退回主選單，下一輪用主選單的 s
-                is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
+                is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
                 else -> throw UnexpectedScreenException("認不出現在的畫面，進不了 $name", p.screen)
             }
         }
@@ -1808,6 +1813,79 @@ class Session(
     }
 
     /**
+     * 自己的呼叫器現在是哪個狀態（App 設定頁「呼叫器」）：走到主選單，`t` Enter 進【休閒聊天區】，游標移到「線上使用者列表」那項 Enter
+     * （pttbbs `t_users` → `userlist`），在名單上找自己那一列、看代號前面的記號（[ScreenParser.pagerOf]）；讀完左鍵兩次退回主選單。
+     * 名單上沒有自己（人多，自己不在這一頁）：列全部的名單按 `s`（「請輸入使用者代號:」）打自己的代號 Enter 跳過去；
+     * 只列好友的名單不能搜尋，先按 `f` 換成列全部、讀完再按 `f` 換回來（`f` 改的是存在 PTT 上的設定）。
+     * **照原始碼與 BePTT 寫的，沒有真機畫面**；找不到自己就丟 [UnexpectedScreenException]。
+     */
+    suspend fun pager(): PagerMode = navigate { inUserList { _, mode -> mode } }
+
+    /**
+     * 把自己的呼叫器切到 [target]（BePTT 的「切換呼叫器」）：同 [pager] 走到使用者名單、找到自己，還不是 [target] 就按 `p`
+     * （pttbbs `t_pager`：關閉 → 打開 → 拔掉 → 防水 → 好友 輪一圈），每按一次重讀自己那一列，最多按一圈。
+     * 回傳最後讀到的狀態（按了一圈還到不了 [target]：PTT 不給這個帳號用那個狀態，回傳停下來的那個，呼叫的人自己比）。
+     * 狀態存在 PTT 上，別的地方登入也是這個。
+     */
+    suspend fun setPager(target: PagerMode): PagerMode = navigate {
+        inUserList { list, start ->
+            var page = list
+            var mode = start
+            for (turn in 0 until PagerMode.entries.size) {
+                if (mode == target) break
+                page = press("p", page) { it is Page.UserList } as Page.UserList
+                mode = ScreenParser.pagerOf(page.screen, account.orEmpty())
+                    ?: throw UnexpectedScreenException("按了 p 之後在使用者名單上找不到自己，不知道呼叫器切到哪了", page.screen)
+            }
+            mode
+        }
+    }
+
+    /**
+     * 走到使用者名單、找到自己那一列，把名單與現在的呼叫器狀態交給 [block]（它可以繼續在名單上按鍵，按完要還在名單上）；
+     * 做完（或 [block] 失敗）把換過的「只列好友」換回來、左鍵退回主選單。
+     */
+    private suspend fun <T> inUserList(block: suspend (Page.UserList, PagerMode) -> T): T {
+        val id = account?.takeIf { it.isNotEmpty() } ?: throw UnexpectedScreenException("還沒登入，不知道自己的代號", _screens.value)
+        val main = goToMainMenu()
+        val talk = press("t" + Keys.ENTER, main, ::isTalkMenu)
+        var list = pressMenuItem(talk, "休閒聊天區", USER_LIST_ITEM) { it is Page.UserList } as Page.UserList
+        var switched = false
+        try {
+            var mode = ScreenParser.pagerOf(list.screen, id)
+            if (mode == null) {
+                if (list.friendsOnly) {
+                    list = press("f", list) { it is Page.UserList && !it.friendsOnly } as Page.UserList
+                    switched = true
+                    mode = ScreenParser.pagerOf(list.screen, id)
+                }
+                if (mode == null) {
+                    val prompt = press("s", list) { p -> p.screen.lines.any { it.contains("請輸入使用者代號") } }
+                    // 打完 Enter 名單整個重畫、游標停在自己那列；輸入框那列（第 1 列）換回人數
+                    list = press(clean(id) + Keys.ENTER, prompt) { p ->
+                        p is Page.UserList && p.screen.lines.none { it.contains("請輸入使用者代號") }
+                    } as Page.UserList
+                    mode = ScreenParser.pagerOf(list.screen, id)
+                }
+            }
+            if (mode == null) throw UnexpectedScreenException("在使用者名單上找不到自己，讀不到呼叫器的狀態", list.screen)
+            return block(list, mode)
+        } finally {
+            // 盡量退回主選單；這裡再出錯就算了（下一個操作自己會從現在的畫面走）
+            withContext(NonCancellable) {
+                try {
+                    var page = awaitQuiet()
+                    if (switched && page is Page.UserList && !page.friendsOnly) page = press("f", page) { it is Page.UserList && it.friendsOnly }
+                    if (page is Page.UserList) page = press(Keys.LEFT, page) { it !is Page.UserList && it !is Page.Unknown }
+                    if (isTalkMenu(page)) press(Keys.LEFT, page) { it is Page.MainMenu }
+                } catch (_: UnexpectedScreenException) {
+                } catch (_: SessionClosedException) {
+                }
+            }
+        }
+    }
+
+    /**
      * 讀自己的簽名檔（App 設定頁「預設簽名檔」的預覽）：走到主選單，`u` Enter 進【個人設定區】，游標移到「【個人檔案】」那項 Enter，
      * 再移到「編輯簽名檔」那項 Enter（pttbbs `u_editsig`）：PTT 清掉畫面，第 2 列起印每一個簽名檔（`showsignature`：
      * 一列青色的「【 簽名檔.N 】」，下面最多 6 列內容），第 0 列問「簽名檔 (E)編輯 (D)刪除 (Q)取消？[Q] 」。
@@ -1857,7 +1935,7 @@ class Session(
                 is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
                 is Page.MoveFavoritePrompt -> press(Keys.ENTER, p) { it !is Page.MoveFavoritePrompt }
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
-                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserMenu ->
+                is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
                 else -> throw UnexpectedScreenException("認不出現在的畫面，走不到主選單", p.screen)
             }
@@ -1924,6 +2002,9 @@ class Session(
 
         /** 文章一頁（第 2 頁起）有幾行：23 列全是文章（「第 22~44 行」）；PgDn 從一頁的最後一行接下去。 */
         const val PAGE_LINES = 22
+
+        /** 【休閒聊天區】裡進使用者名單的那一項（pttbbs `talklist`：「Users 線上使用者列表」）。 */
+        private const val USER_LIST_ITEM = "線上使用者"
 
         /** 【個人設定區】裡放名片檔、簽名檔的那一項（pttbbs `userlist`：「My Files 【個人檔案】 (名片,簽名檔...)」）。 */
         private const val MY_FILES_ITEM = "【個人檔案】"

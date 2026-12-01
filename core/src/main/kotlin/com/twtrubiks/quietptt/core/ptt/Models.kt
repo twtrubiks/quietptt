@@ -235,6 +235,19 @@ data class UserInfo(
 )
 
 /**
+ * 呼叫器的狀態（pttbbs `PAGER_*`）：誰可以丟水球給你。[mark] 是使用者名單上代號前面那格的記號（pttbbs `pagerchar`「* -Wf」，BePTT 也是這五個），
+ * [label] 是 PTT 的叫法，[blocksWaterballs] 是這個狀態下別人丟不進來（BePTT 也把「-」「W」當成丟不了）。
+ * 在使用者名單按 `p` 照 關閉 → 打開 → 拔掉 → 防水 → 好友 的順序輪（`t_pager`）。
+ */
+enum class PagerMode(val mark: Char, val label: String, val blocksWaterballs: Boolean = false) {
+    ON(' ', "打開"),
+    OFF('*', "關閉"),
+    UNPLUGGED('-', "拔掉", blocksWaterballs = true),
+    WATERPROOF('W', "防水", blocksWaterballs = true),
+    FRIENDS('f', "好友"),
+}
+
+/**
  * 自己的一個簽名檔（[Session.signatures]，pttbbs `showsignature` 印在畫面上的）：[number] 是 1～9，[lines] 是內容（最多 6 列，後面的空列去掉了），
  * [colors] 跟 [lines] 一列對一列，是那列有顏色的幾段。
  */
