@@ -59,8 +59,11 @@ class AppContainer(context: Context) {
      */
     val kickOtherLogins = BoolSetting(settings, "kick_other_logins", true)
 
-    /** 發文、回文的文末加上 [SENT_FROM]（預設開）：發文頁、回文頁的勾選框與設定頁的開關是同一個。 */
+    /** 發文、回文的文末加上 [sentFromFooter]（預設開）：發文頁、回文頁的勾選框與設定頁的開關是同一個。 */
     val sentFrom = BoolSetting(settings, "sent_from", true)
+
+    /** 文末那段自己設的字（設定頁「文末文字」打的；預設空的：用 [DEFAULT_FOOTER_TEXT]）。分隔線「-----」不在裡面，固定會加。 */
+    val footerText = StringSetting(settings, "footer_text")
 
     /** 發文時沒選分類（[missingCategory]）就在確認框提醒（預設開）。只有發文頁看；回文、改標題不看。 */
     val remindCategory = BoolSetting(settings, "remind_category", true)

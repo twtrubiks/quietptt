@@ -47,7 +47,7 @@ import com.twtrubiks.quietptt.core.ptt.SignatureFile
 
 /**
  * 設定：一列一個項目（標題、下面一行灰色的說明），分成「外觀」「連線與登入」「發文」「資料」「帳號」「關於」六段。
- * 開關的在右邊放 Switch（點整列都算）；幾個選一個的右邊寫現在選的那個，點了跳對話框挑（「預設簽名檔」也是）；「預設內文」點了跳對話框打。
+ * 開關的在右邊放 Switch（點整列都算）；幾個選一個的右邊寫現在選的那個，點了跳對話框挑（「預設簽名檔」也是）；「預設內文」「文末文字」點了跳對話框打。
  * 登入著的時候（[account] 不是 null）「帳號」那段多一列「登出」，說明寫目前登入的帳號；
  * 「預設簽名檔」的對話框用 [session] 把 PTT 上的簽名檔讀來預覽（[DefaultSignatureDialog]），沒登入就只有選項。
  * 這裡沒有、以後也不會有的：遙測開關（因為沒有遙測）、背景通知、前景服務。
@@ -61,6 +61,7 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
     }
     var editingTemplate by rememberSaveable { mutableStateOf(false) }
+    var editingFooter by rememberSaveable { mutableStateOf(false) }
     var choosingSignature by rememberSaveable { mutableStateOf(false) }
     // PTT 上的簽名檔：第一次打開「預設簽名檔」才讀，讀到的留到離開設定頁（或換了連線）
     val signatureLoading = remember(session) { Action() }
@@ -112,8 +113,14 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
 
             SectionHeader("發文")
             SwitchRow(
-                "文末加上「Sent from QuietPTT」", "發文、回文時加在內文最後面；發文頁也能勾",
+                sentFromLabel(container.footerText.value), "發文、回文時加在內文最後面（上面一列「-----」）；發文頁也能勾",
                 "sent_from_switch", container.sentFrom.value, container.sentFrom::set,
+            )
+            SettingRow(
+                "文末文字",
+                if (container.footerText.value.isBlank()) "預設的「$DEFAULT_FOOTER_TEXT」；點了可以改成自己的" else footerText(container.footerText.value).lineSequence().first(),
+                "footer_text_row",
+                onClick = { editingFooter = true },
             )
             SwitchRow(
                 "沒選分類時提醒", "發文時沒選分類、標題開頭也沒有自己打「[分類]」，送出前的確認框會提醒",
@@ -167,6 +174,16 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
                 editingTemplate = false
             },
             onDismiss = { editingTemplate = false },
+        )
+    }
+    if (editingFooter) {
+        FooterTextDialog(
+            initial = container.footerText.value,
+            onSave = {
+                container.footerText.set(cleanFooterText(it))
+                editingFooter = false
+            },
+            onDismiss = { editingFooter = false },
         )
     }
     if (choosingSignature) {
@@ -357,6 +374,67 @@ private fun BodyTemplateDialog(initial: String, onSave: (String) -> Unit, onDism
         },
         confirmButton = { TextButton(onClick = { onSave(text) }, modifier = Modifier.testTag("body_template_save")) { Text("儲存") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/**
+ * 打「文末文字」的對話框：多行輸入框，下面照實際會加的樣子預覽（「-----」那列是固定的）。按「儲存」才存；留空就用預設的 [DEFAULT_FOOTER_TEXT]。
+ * 太多列、太寬（[footerTextProblem]）時說原因，「儲存」按不下去。「用預設的」把輸入框清空。
+ */
+@Composable
+private fun FooterTextDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(initial) }
+    val problem = footerTextProblem(text)
+    AlertDialog(
+        modifier = DialogTestTags,
+        onDismissRequest = onDismiss,
+        title = { Text("文末文字") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    placeholder = { Text(DEFAULT_FOOTER_TEXT) },
+                    isError = problem != null,
+                    supportingText = { if (problem != null) Text(problem) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("footer_text"),
+                )
+                Text(
+                    "發文、回文時加在內文最後面：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Text(
+                    sentFromFooter(text),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), MaterialTheme.shapes.small)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("footer_text_preview"),
+                )
+                Text(
+                    "留空就用預設的；最多 $FOOTER_MAX_LINES 列、每列 $FOOTER_MAX_WIDTH 格。只存在這支手機",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text) }, enabled = problem == null, modifier = Modifier.testTag("footer_text_save")) { Text("儲存") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { text = "" }, modifier = Modifier.testTag("footer_text_default")) { Text("用預設的") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
     )
 }
 

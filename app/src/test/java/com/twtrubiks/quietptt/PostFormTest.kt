@@ -40,6 +40,29 @@ class PostFormTest {
     }
 
     @Test
+    fun theFooterIsTheDefaultUnlessCustomised() {
+        assertEquals("-----\nSent from QuietPTT", sentFromFooter(""))
+        assertEquals("-----\nSent from QuietPTT", sentFromFooter("  \n "))
+        assertEquals("-----\n安靜的手機", sentFromFooter("安靜的手機"))
+        // 分隔線固定在最上面；頭尾的空列、列尾的空白、控制字元拿掉
+        assertEquals("-----\n第一列\n\n第三列", sentFromFooter("\n第一列  \n\n第\u001b三列\n\n"))
+        assertEquals("文末加上「Sent from QuietPTT」", sentFromLabel(""))
+        assertEquals("文末加上「安靜的手機」", sentFromLabel("安靜的手機"))
+        assertEquals("文末加上「第一列…」", sentFromLabel("第一列\n第二列"))
+    }
+
+    @Test
+    fun aCustomFooterIsLimitedToThreeNarrowLines() {
+        assertNull(footerTextProblem(""))
+        assertNull(footerTextProblem("a\nb\nc\n"))
+        assertEquals("最多 3 列", footerTextProblem("a\nb\nc\nd"))
+        // 39 個中文字 78 格剛好；再多一個 ASCII 就太寬
+        assertNull(footerTextProblem("一".repeat(39)))
+        assertTrue(footerTextProblem("一".repeat(39) + "a")!!.startsWith("每列最多 78 格"))
+        assertEquals(5, columnWidth("a中b "))
+    }
+
+    @Test
     fun summaryShowsTheFullTitleAndTheFirstSixtyCharacters() {
         val summary = postSummary("問卦", "安靜", "a".repeat(70))
         assertTrue(summary.startsWith("標題：[問卦] 安靜\n內文：" + "a".repeat(60) + "…"))

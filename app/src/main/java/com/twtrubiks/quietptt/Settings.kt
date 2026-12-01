@@ -6,8 +6,45 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 
-/** 發文、回文時接在內文最後面的那兩列（設定「文末加上 Sent from QuietPTT」開著才加）。不寫手機型號。 */
-const val SENT_FROM = "-----\nSent from QuietPTT"
+/** 文末那段字沒有自己設的時候用這個（不寫手機型號）。 */
+const val DEFAULT_FOOTER_TEXT = "Sent from QuietPTT"
+
+/** 自己設的文末文字最多幾列、每列最多幾格寬（中文算 2 格；PTT 一列 80 格，留一點邊）。 */
+const val FOOTER_MAX_LINES = 3
+const val FOOTER_MAX_WIDTH = 78
+
+/** 一列字在 PTT 上佔幾格：ASCII 算 1，其他（中文、全形）算 2。 */
+fun columnWidth(line: String): Int = line.sumOf { c -> (if (c.code < 0x80) 1 else 2).toInt() }
+
+/** 自己打的文末文字整理一下：控制字元拿掉（換行留著）、每列的列尾空白去掉、最前面與最後面的空列去掉。 */
+fun cleanFooterText(text: String): String =
+    text.lines()
+        .map { line -> line.filterNot { it.isISOControl() }.trimEnd() }
+        .dropWhile { it.isEmpty() }
+        .dropLastWhile { it.isEmpty() }
+        .joinToString("\n")
+
+/** 自己打的文末文字（整理過的）不能存的原因；可以存（包括空的：用預設的）回 null。 */
+fun footerTextProblem(text: String): String? {
+    val lines = cleanFooterText(text).lines()
+    return when {
+        lines.size > FOOTER_MAX_LINES -> "最多 $FOOTER_MAX_LINES 列"
+        lines.any { columnWidth(it) > FOOTER_MAX_WIDTH } -> "每列最多 $FOOTER_MAX_WIDTH 格（中文算 2 格）"
+        else -> null
+    }
+}
+
+/** 文末那段字：設定頁自己打的 [custom]，空的就是 [DEFAULT_FOOTER_TEXT]。 */
+fun footerText(custom: String): String = cleanFooterText(custom).ifEmpty { DEFAULT_FOOTER_TEXT }
+
+/** 發文、回文時接在內文最後面的那幾列（設定「文末加上…」開著才加）：一列「-----」（固定的），下面是 [footerText]。 */
+fun sentFromFooter(custom: String): String = "-----\n" + footerText(custom)
+
+/** 發文頁、回文頁勾選框與設定頁開關的字：「文末加上「第一列」」，不只一列的後面加「…」。 */
+fun sentFromLabel(custom: String): String {
+    val lines = footerText(custom).lines()
+    return "文末加上「${lines.first()}${if (lines.size > 1) "…" else ""}」"
+}
 
 /** 原始碼（設定頁「關於」）。 */
 const val GITHUB_URL = "https://github.com/twtrubiks/quietptt"
