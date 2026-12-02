@@ -118,6 +118,16 @@ sealed interface Route {
         override val key = "board-search"
     }
 
+    /** 水球頁：這次開 App 有過水球的對象（從「我」進來）。 */
+    data object WaterBalls : Route {
+        override val key = "water-balls"
+    }
+
+    /** 跟 [peer] 的水球對話。 */
+    data class WaterBall(val peer: String) : Route {
+        override val key get() = "water-ball-${peer.lowercase()}"
+    }
+
     data object Terminal : Route {
         override val key = "terminal"
     }
@@ -150,6 +160,8 @@ private val StackSaver = listSaver<List<Route>, String>(
                     (it.reply?.let { m -> "\t${m.index}\t${m.state}\t${m.date}\t${m.author}\t${m.title}" } ?: "") +
                     (it.to?.let { to -> "|$to\t${it.title ?: ""}" } ?: "")
                 Route.BoardSearch -> "board-search"
+                Route.WaterBalls -> "water-balls"
+                is Route.WaterBall -> "water-ball|${it.peer}"
                 Route.Terminal -> "terminal"
             }
         }
@@ -203,6 +215,8 @@ private val StackSaver = listSaver<List<Route>, String>(
                     )
                 }
                 "board-search" -> Route.BoardSearch
+                "water-balls" -> Route.WaterBalls
+                "water-ball" -> Route.WaterBall(parts[1])
                 "terminal" -> Route.Terminal
                 else -> Route.Favorites
             }
@@ -278,6 +292,19 @@ fun QuietPttApp() {
         val removed = stack.takeLast(if (stack.getOrNull(stack.size - 2) is Route.Search) 2 else 1)
         stack = stack.dropLast(removed.size) + route
         removed.forEach { holder.removeState(it.key) }
+    }
+    /** 進跟 [peer] 的水球對話（提醒的「回覆」、查詢網友的「丟水球」）：已經在那一頁就不疊。 */
+    fun openWaterBall(peer: String) {
+        settingsOpen = false
+        val top = stack.last()
+        if (top is Route.WaterBall && top.peer.equals(peer, ignoreCase = true)) return
+        push(Route.WaterBall(peer))
+    }
+    /** 「你不在的時候收到水球」的「查看」：只有一個人丟就進跟他的對話頁，不然進水球頁（已經在那一頁就不疊）。 */
+    fun openWaterAway(peers: List<String>) {
+        peers.singleOrNull()?.let { return openWaterBall(it) }
+        settingsOpen = false
+        if (stack.last() != Route.WaterBalls) push(Route.WaterBalls)
     }
     /** 「你有新信件」的「看信」：回首頁（stack 只留首頁），切到私人信件分頁。 */
     fun openMail() {
@@ -359,6 +386,7 @@ fun QuietPttApp() {
                                     page = page,
                                     route = route,
                                     onPush = ::push,
+                                    onWaterBall = ::openWaterBall,
                                     onReplace = ::replace,
                                     onSearchFromArticle = ::searchFromArticle,
                                     onPop = ::pop,
@@ -407,6 +435,32 @@ fun QuietPttApp() {
                     }
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                // 收到水球：最上面一條，蓋在哪一頁上面都看得到（設定頁也是）；登入著才有
+                val ball = container.waterBalls.banner
+                if (ball != null && state is ConnectionState.Online) {
+                    WaterBallBanner(
+                        ball,
+                        onReply = {
+                            container.waterBalls.dismissBanner(ball)
+                            openWaterBall(ball.from)
+                        },
+                        onDismiss = { container.waterBalls.dismissBanner(ball) },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+                // 不在 App 裡的時候收到的：回來時整理成一條。同時有新的一顆就先顯示新的那顆
+                val away = container.waterBalls.away
+                if (ball == null && away != null && state is ConnectionState.Online) {
+                    WaterAwayBanner(
+                        away,
+                        onOpen = {
+                            container.waterBalls.dismissAway(away)
+                            openWaterAway(away.peers)
+                        },
+                        onDismiss = { container.waterBalls.dismissAway(away) },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
             }
             // 在 safeDrawingPadding 外面：圖示用整個視窗置中，跟系統啟動畫面同一個位置
             AnimatedVisibility(
@@ -428,6 +482,7 @@ private fun OnlineScreens(
     page: Page,
     route: Route,
     onPush: (Route) -> Unit,
+    onWaterBall: (String) -> Unit,
     onReplace: (Route) -> Unit,
     onSearchFromArticle: (Route.Search) -> Unit,
     onPop: () -> Unit,
@@ -448,6 +503,7 @@ private fun OnlineScreens(
             onWriteMail = { onPush(Route.WriteMail()) },
             onSearchBoards = { onPush(Route.BoardSearch) },
             onTerminal = { onPush(Route.Terminal) },
+            onWaterBalls = { onPush(Route.WaterBalls) },
             onSettings = onSettings,
             onSwitchAccount = onSwitchAccount,
             onLogout = onLogout,
@@ -497,6 +553,7 @@ private fun OnlineScreens(
             onEdit = { onPush(Route.Edit(route.name, it)) },
             onSearch = { onPush(Route.Search(route.name, it)) },
             onPost = { onPush(Route.Post(route.name)) },
+            onWaterBall = onWaterBall,
             onTerminal = { onPush(Route.Terminal) },
             onBack = onPop,
         )
@@ -509,6 +566,7 @@ private fun OnlineScreens(
             onOpenArticle = { ref, row -> onPush(Route.Article(route.board, ref, route.search, preview = row)) },
             onEdit = { onPush(Route.Edit(route.board, it, route.search)) },
             onSearch = { onReplace(Route.Search(route.board, it)) },
+            onWaterBall = onWaterBall,
             onTerminal = { onPush(Route.Terminal) },
             onBack = onPop,
         )
@@ -527,6 +585,7 @@ private fun OnlineScreens(
             },
             onSearch = { onSearchFromArticle(Route.Search(route.board, it)) },
             onMail = { to, title -> onPush(Route.WriteMail(to = to, title = title)) },
+            onWaterBall = onWaterBall,
             onTerminal = { onPush(Route.Terminal) },
             onBack = onPop,
             signedAs = signedAs,
@@ -561,6 +620,8 @@ private fun OnlineScreens(
             onBack = onPop,
             signedAs = signedAs,
         )
+        Route.WaterBalls -> WaterBallsScreen(account = account, onOpen = onWaterBall, onBack = onPop)
+        is Route.WaterBall -> WaterBallChatScreen(session = session, peer = route.peer, onTerminal = { onPush(Route.Terminal) }, onBack = onPop)
         Route.Terminal -> TerminalScreen(session = session, onBack = onPop)
     }
 }

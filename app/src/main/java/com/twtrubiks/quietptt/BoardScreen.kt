@@ -137,6 +137,7 @@ fun BoardScreen(
     onEdit: (Int) -> Unit = {},
     onSearch: (ArticleSearch) -> Unit,
     onPost: (() -> Unit)? = null,
+    onWaterBall: (String) -> Unit = {},
     onTerminal: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -439,7 +440,9 @@ fun BoardScreen(
             },
         )
     }
-    authorFor?.let { id -> UserInfoDialog(session, id, onDismiss = { authorFor = null }) }
+    authorFor?.let { id ->
+        UserInfoDialog(session, id, onDismiss = { authorFor = null }, onWaterBall = onWaterBall.takeUnless { id.equals(account, ignoreCase = true) })
+    }
     infoFor?.let { row ->
         ArticleInfoDialog(session, board, row.ref, search, title = row.article.title, onDismiss = { infoFor = null })
     }

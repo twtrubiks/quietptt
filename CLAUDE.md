@@ -26,6 +26,7 @@ Kotlin + Jetpack Compose 原生 App，在 claude.ai/code 雲端 session 開發�
 - 看板：列文章、載入更早的、重整、搜尋、發文（草稿、預設內文、預設簽名檔、沒選分類提醒）、長按選單
 - 文章：照 BePTT 排版、推文、回文、分享、查詢作者、文章資訊；自己的文章可編輯、改標題、刪除
 - 搜尋看板、加入我的最愛、查詢網友
+- 水球：收（畫面上面跳提醒）、丟、對話頁（紀錄只在記憶體）；呼叫器（設定頁看、切換）。照原始碼與 BePTT 寫的，沒有真機畫面
 - 終端畫面：認不出來的畫面都退到這裡
 - 設定、系統返回鍵、橫著滑回上一頁
 
@@ -73,11 +74,12 @@ tools/capture        對真的 PTT 抓畫面、跑 e2e
 
 ## 省電與乾淨（硬規則）
 
-- 只在前景連線；退到背景 2 分鐘斷線（設定可以改成 5、10 分鐘，不能更長、不能不斷）；沒有 ping、沒有輪詢、沒有查新信
+- 只在前景連線；退到背景 2 分鐘斷線（設定可以改成 5、10 分鐘，不能更長、不能不斷）；沒有 ping、沒有輪詢、沒有查新信；
+  水球只收 PTT 自己畫到畫面上的，沒有系統通知
 - 沒有前景服務、wakelock、WorkManager、BroadcastReceiver、ContentProvider；不要求忽略電池最佳化、不開 `largeHeap`
 - 圖片按了「開啟圖片」才抓那一張（最多 20 MB、長邊 2048 縮小解碼）；其他連結交給外部瀏覽器
 - 啟動不初始化任何東西；不打包字型，APK 目標 10 MB 以內
-- `allowBackup="false"`：本機只有加密過的帳密、設定、搜尋紀錄、發文草稿
+- `allowBackup="false"`：本機只有加密過的帳密、設定、搜尋紀錄、發文草稿（水球不存）
 - 守門：`CleanManifestTest`（權限只有 `INTERNET`、沒有 service／receiver／provider）、
   `checkCleanDependencies`（release 依賴樹出現 `forbiddenGroups` 就不給 build）。
   新加依賴前先 `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` 看它拖進什麼
@@ -115,7 +117,7 @@ tools/capture        對真的 PTT 抓畫面、跑 e2e
 改了 `Session`／`ScreenParser`／`Terminal`／`Push` 之後，再跑 `tools/capture/build/install/capture/bin/capture --e2e MobileComm`
 （再跑一次 `Soft_Job`：推文沒對齊的板）：App 的 `Session` 對真的 PTT 走完整個流程，只看不寫。
 會寫到 PTT 的（發文、推文、回文、改標題、編輯、刪文）是 `--e2e-write`：**只在使用者要求時跑**，
-寫死只在 Test 板、只動自己發的那篇、最後刪掉。改我的最愛、寄信的不在裡面，要測先問使用者
+寫死只在 Test 板、只動自己發的那篇、最後刪掉。改我的最愛、寄信、丟水球、切換呼叫器的不在裡面，要測先問使用者
 
 ## 分支、commit 與 PR
 

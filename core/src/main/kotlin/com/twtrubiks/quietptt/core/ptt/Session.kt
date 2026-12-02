@@ -11,7 +11,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -79,7 +82,12 @@ class Session(
     private val _screens = MutableStateFlow(terminal.snapshot())
     private val _closed = MutableStateFlow(false)
     private val _newMail = MutableStateFlow<Boolean?>(null)
+    private val _waterBalls = MutableSharedFlow<WaterBall>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val waterBallWatch = WaterBallWatch()
     private val navigation = Mutex()
+
+    /** [send] 一次一個：收到水球之後的試送（[sendPastWaterBall]）要等 PTT 回，中間不能插別的鍵進來。 */
+    private val sending = Mutex()
     private var reader: Job? = null
 
     /** 上一次等到的畫面（已經確定畫完了）；畫面還是它的話，[awaitPage] 不用再等一次安靜。 */
@@ -87,6 +95,25 @@ class Session(
 
     /** 登入用的代號（[login] 記下來）：在使用者名單上找自己那一列用（[pager]）。 */
     @Volatile private var account: String? = null
+
+    /**
+     * 收到新的水球之後還沒送過鍵（收資料的那段設、[send] 清）：PTT 畫完水球可能停下來等一個鍵，等到的那個鍵只拿來收掉水球、不給底下那一頁
+     * （pttbbs `wmsg.c` 的 `write_request_default` 畫完水球叫 `vkey()`：自己的呼叫器不是關閉、不在編輯器裡、沒開 OFO 水球模式的時候）。
+     * 停下來等跟不等，PTT 送來的畫面一模一樣，所以 [send] 下一次送鍵先只送第一個鍵試試（[sendPastWaterBall]）。
+     */
+    @Volatile private var waterBallWaiting = false
+
+    /** 正在用 Ctrl-R 回水球（[replyToLastWaterBall]）。 */
+    @Volatile private var replaying = false
+
+    /** 這次連線最後一顆水球是誰丟來的（PTT 的 Ctrl-R 回的就是他）；還沒收過是 null。 */
+    @Volatile private var lastBallFrom: String? = null
+
+    /** 用小主人的身分丟水球來的人（小寫；[ScreenParser.waterBallToAngel]）：不能從名單用自己的代號回他，那樣他就知道小天使是誰了。 */
+    private val masters: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** 收到過幾段資料（每收一段加一）：[sendPastWaterBall] 看送了第一個鍵之後 PTT 有沒有回東西。 */
+    private val _received = MutableStateFlow(0L)
 
     /** 終端現在停著的搜尋結果是哪一次搜的（只有這裡會按鍵搜尋）；在整個列表上就是 null。 */
     private var currentSearch: ArticleSearch? = null
@@ -107,6 +134,13 @@ class Session(
      */
     val newMail: StateFlow<Boolean?> get() = _newMail
 
+    /**
+     * 別人丟來的水球：PTT 一畫在最下面一列就發一顆（[ScreenParser.waterBall]）。不用問、不用輪詢，是 PTT 自己送來的；
+     * 沒有人在收的時候最多留 64 顆。[screens] 與 [page] 看到的畫面已經把水球那一列換回原來的樣子。
+     * PTT 畫完水球可能在等一個鍵收掉它：[send] 自己處理（見 [waterBallWaiting]），呼叫的人不用管。
+     */
+    val waterBalls: SharedFlow<WaterBall> get() = _waterBalls
+
     suspend fun connect() {
         transport.connect()
         reader = scope.launch(dispatcher) {
@@ -114,7 +148,12 @@ class Session(
                 while (true) {
                     val bytes = transport.read() ?: break
                     terminal.feed(bytes)
-                    _screens.value = terminal.snapshot()
+                    val ball = publish(terminal.snapshot())
+                    // 順序：先記「剛收到水球」、再加收到幾段、最後才發水球。[sendPastWaterBall] 看到「有回東西」時，回的是不是新的水球已經記好了；
+                    // 收水球的人一拿到水球就送鍵的話，這一段也已經算進去了，不會被當成 PTT 對那個鍵的回應
+                    if (ball != null) waterBallWaiting = true
+                    _received.value++
+                    if (ball != null) _waterBalls.tryEmit(ball)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -128,8 +167,34 @@ class Session(
         }
     }
 
-    /** 送一段文字（會轉成 Big5-UAO）或按鍵（[Keys]）。連線已經關了丟 [SessionClosedException]。 */
+    /**
+     * 收到一段資料之後的畫面：先把蓋在最下面一列的水球遮掉（[WaterBallWatch]）再發出去；回傳新出現的水球（呼叫的人發到 [waterBalls]）。
+     * 只是水球蓋上來、遮掉之後跟現在的畫面一樣：不換畫面（換了，正在等「按鍵之後畫面變了」的人會把按鍵之前的畫面當成答案）。
+     */
+    private fun publish(raw: Screen): WaterBall? {
+        val (screen, ball) = waterBallWatch.pass(raw)
+        if (screen === raw || screen.lines != _screens.value.lines) _screens.value = screen
+        if (ball != null) {
+            lastBallFrom = ball.from
+            if (ScreenParser.waterBallToAngel(raw)) masters += ball.from.lowercase() else masters -= ball.from.lowercase()
+        }
+        // Ctrl-R 回水球時 PTT 把最後那顆再畫一次（[replyToLastWaterBall]）：不是新的。這一兩秒裡真的新來的也分不出來，不記
+        return ball.takeUnless { replaying }
+    }
+
+    /**
+     * 送一段文字（會轉成 Big5-UAO）或按鍵（[Keys]）。連線已經關了丟 [SessionClosedException]。
+     * 剛收到水球的話第一個鍵可能被 PTT 拿去收掉水球，這裡補送（[sendPastWaterBall]）；一次只有一個人在送，順序不會亂。
+     */
     suspend fun send(text: String) {
+        if (_closed.value) throw SessionClosedException()
+        sending.withLock {
+            val rest = if (waterBallWaiting) sendPastWaterBall(text) else text
+            if (rest.isNotEmpty()) write(rest)
+        }
+    }
+
+    private suspend fun write(text: String) {
         if (_closed.value) throw SessionClosedException()
         try {
             transport.write(Big5Uao.encode(text))
@@ -138,6 +203,28 @@ class Session(
         } catch (e: Exception) {
             throw SessionClosedException(e)
         }
+    }
+
+    /**
+     * 收到水球之後第一次送鍵（[waterBallWaiting]）：先只送 [text] 的第一個鍵（[firstKey]），等 PTT 回東西。
+     * - [WATER_BALL_KEY_MS] 內一個 byte 都沒回：那個鍵被拿去收掉水球了（PTT 收掉水球不重畫），整段 [text] 照送
+     * - 回的是又一顆新的水球（同時來好幾顆時 PTT 一次秀一顆，一顆等一個鍵）：也是被吃掉了，再試一次
+     * - 回了別的：底下那一頁收到第一個鍵了（PTT 沒在等），回傳剩下的
+     *
+     * 回傳還要送的。沒收到水球的時候不會走到這裡，送法跟平常一樣。
+     * 例外：PTT 慢到超過 [WATER_BALL_KEY_MS] 才回、或試的那一瞬間剛好又來一顆水球，第一個鍵會多送一次；只有剛收到水球之後的那一次會這樣。
+     */
+    private suspend fun sendPastWaterBall(text: String): String {
+        repeat(MAX_STEPS) {
+            if (!waterBallWaiting || text.isEmpty()) return text
+            waterBallWaiting = false
+            val first = firstKey(text)
+            val before = _received.value
+            write(first)
+            val answered = withTimeoutOrNull(WATER_BALL_KEY_MS) { _received.first { it != before } } != null
+            if (answered && !waterBallWaiting) return text.substring(first.length)
+        }
+        return text
     }
 
     /**
@@ -1819,7 +1906,7 @@ class Session(
      * 只列好友的名單不能搜尋，先按 `f` 換成列全部、讀完再按 `f` 換回來（`f` 改的是存在 PTT 上的設定）。
      * **照原始碼與 BePTT 寫的，沒有真機畫面**；找不到自己就丟 [UnexpectedScreenException]。
      */
-    suspend fun pager(): PagerMode = navigate { inUserList { _, mode -> mode } }
+    suspend fun pager(): PagerMode = navigate { inUserList(myId()) { list -> myPager(list) } }
 
     /**
      * 把自己的呼叫器切到 [target]（BePTT 的「切換呼叫器」）：同 [pager] 走到使用者名單、找到自己，還不是 [target] 就按 `p`
@@ -1828,62 +1915,317 @@ class Session(
      * 狀態存在 PTT 上，別的地方登入也是這個。
      */
     suspend fun setPager(target: PagerMode): PagerMode = navigate {
-        inUserList { list, start ->
-            var page = list
-            var mode = start
+        inUserList(myId()) { list ->
+            var mode = myPager(list)
+            var page = list ?: throw UnexpectedScreenException("在使用者名單上找不到自己", _screens.value)
             for (turn in 0 until PagerMode.entries.size) {
                 if (mode == target) break
                 page = press("p", page) { it is Page.UserList } as Page.UserList
-                mode = ScreenParser.pagerOf(page.screen, account.orEmpty())
+                mode = ScreenParser.pagerOf(page.screen, myId())
                     ?: throw UnexpectedScreenException("按了 p 之後在使用者名單上找不到自己，不知道呼叫器切到哪了", page.screen)
             }
             mode
         }
     }
 
+    private fun myId(): String =
+        account?.takeIf { it.isNotEmpty() } ?: throw UnexpectedScreenException("還沒登入，不知道自己的代號", _screens.value)
+
+    private fun myPager(list: Page.UserList?): PagerMode =
+        list?.let { ScreenParser.pagerOf(it.screen, myId()) }
+            ?: throw UnexpectedScreenException("在使用者名單上找不到自己，讀不到呼叫器的狀態", list?.screen ?: _screens.value)
+
     /**
-     * 走到使用者名單、找到自己那一列，把名單與現在的呼叫器狀態交給 [block]（它可以繼續在名單上按鍵，按完要還在名單上）；
-     * 做完（或 [block] 失敗）把換過的「只列好友」換回來、左鍵退回主選單。
+     * 丟一顆水球給 [id]（App 的水球對話頁；pttbbs `userlist` 的 `w` → `call_in` → `my_write`，BePTT 也是從使用者名單丟）：
+     * 走到使用者名單、找到對方那一列（同 [pager] 找自己的方法；找不到回 [WaterBallResult.NOT_FOUND]），游標用上下鍵移過去，按 `w`：
+     * 1. 沒反應：對方不收（`iswritable_stat`：防水，或只收好友而你不是）。名單上記號是防水的不按，直接算不收（拔掉的照按，PTT 最後說拒收）
+     * 2. 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎[Y/n]？」（自己的呼叫器是拔掉或防水時才問，`my_write_check_wmsg_status`）：
+     *    答 n（不替使用者改呼叫器）；之後沒有問內容就是沒丟（[WaterBallResult.PAGER_OFF]）
+     * 3. 第 0 列「丟代號:」：先對代號（對不上就 Ctrl-C 取消、報錯，不丟給別人），打內容 Enter
+     * 4. 第 0 列「丟代號: 內容 [Y/n]: 」：答 y
+     * 5. 結果畫在最下面一列（pttbbs `wmsg.c`）：「訊息砸過去了」「再補上一粒」「對方拒收了」「對方不行了」「沒打中」，或任意鍵的「對方已落跑了(不在站上)」（按掉）。
+     *    名單重畫會把它蓋掉，所以從答 y 起每個畫面的最下面一列都看；什麼都沒看到、已經回到名單就當成丟出去了（[WaterBallResult.PROBABLY_SENT]）。
+     *    答 y 之後出錯（等不到、畫面不對）回 [WaterBallResult.UNKNOWN]，不丟例外：可能已經丟出去了，呼叫的人不要自動再丟
+     *
+     * 對方同時登入好幾個：名單上每個連線一列，`my_write` 只認 `search_ulist_userid` 找到的那一個，按到別列它說「對方已落跑了」
+     * （自己收過水球時是打完內容才說，不問要不要丟）。所以說落跑就按掉、換名單上同一個代號的下一列再丟，最多 [USER_LIST_SAME_ID_ROWS] 列；
+     * 都說落跑才是 [WaterBallResult.OFFLINE]。跳出認不得的任意鍵訊息把 PTT 的話丟出來。
+     * [id] 是這次連線最後一個丟水球來的人：不走名單，先在主選單用 Ctrl-R 回他（[replyToLastWaterBall]，快，隱身的人也回得了）；
+     * 回不了、PTT 說落跑才照上面走名單。其他人名單上找不到（[WaterBallResult.NOT_FOUND]）：退回主選單後也試一次 Ctrl-R，那也不行才是找不到。
+     * 小天使、小主人丟來的不在這裡回（[WaterBallResult.ANGEL]）：[id] 不是代號（小天使的是「暱稱小天使」）、是用小主人的身分丟來的人，一個鍵都不按；
+     * Ctrl-R 問的是「再問一次: 」「回答小主人: 」也是，Ctrl-C 取消。
+     * 做完左鍵兩次退回主選單。[text] 只有一列，控制字元拿掉，最多 [WATER_BALL_MAX_BYTES] 個 byte（中文算 2）。
+     * **照原始碼與 BePTT 寫的，沒有真機畫面**。
      */
-    private suspend fun <T> inUserList(block: suspend (Page.UserList, PagerMode) -> T): T {
-        val id = account?.takeIf { it.isNotEmpty() } ?: throw UnexpectedScreenException("還沒登入，不知道自己的代號", _screens.value)
+    suspend fun throwWaterBall(id: String, text: String): WaterBallResult = navigate {
+        val target = clean(id).trim()
+        val message = clean(text).replace('\t', ' ').trim()
+        require(target.isNotEmpty()) { "沒有收件人" }
+        require(message.isNotEmpty()) { "水球沒有內容" }
+        require(Big5Uao.encode(message).size <= WATER_BALL_MAX_BYTES) { "水球太長了（最多 $WATER_BALL_MAX_BYTES 個 byte，中文算 2）" }
+        require(!target.equals(account, ignoreCase = true)) { "不能丟水球給自己" }
+        // 小天使丟來的（「暱稱小天使」不是代號，名單上沒有）、小主人丟來的（從名單丟會露出自己的代號）：不碰 PTT
+        if (!BARE_USER_ID.matches(target) || target.lowercase() in masters) return@navigate WaterBallResult.ANGEL
+        // 要回的就是最後丟水球來的人：先試 Ctrl-R（不用走名單，快很多）。回不了、PTT 說落跑（那個連線下站了，他可能還有別的連線）才走名單
+        val lastThrower = target.equals(lastBallFrom, ignoreCase = true)
+        if (lastThrower) {
+            val replied = try {
+                replyToLastWaterBall(target, message)
+            } catch (_: UnexpectedScreenException) {
+                null // 還沒答要丟就認不得畫面（例如一對一水球模式）：沒丟，照名單的走法
+            }
+            if (replied != null && replied != WaterBallResult.OFFLINE) return@navigate replied
+        }
+        val viaList = inUserList<WaterBallResult>(target) { found ->
+            var list = found ?: return@inUserList WaterBallResult.NOT_FOUND
+            var result = WaterBallResult.OFFLINE
+            // 對方同時登入好幾個時名單上有好幾列，只有 PTT 認的那一個丟得出去：說落跑就換下一列
+            for (nth in 0 until USER_LIST_SAME_ID_ROWS) {
+                val row = ScreenParser.userRows(list.screen, target).getOrNull(nth) ?: break
+                result = throwAtRow(list, target, row, message)
+                if (result != WaterBallResult.OFFLINE) break
+                var back = awaitQuiet()
+                if (back is Page.PressAnyKey) back = press(Keys.ENTER, back) { it !is Page.PressAnyKey }
+                list = back as? Page.UserList ?: break
+            }
+            result
+        }
+        // 名單上找不到：還沒試過 Ctrl-R 的話試一次（這裡沒看到的水球，PTT 那邊最後一顆可能就是他的；是小天使那一類的就不是他的）
+        if (viaList != WaterBallResult.NOT_FOUND || lastThrower) {
+            viaList
+        } else {
+            replyToLastWaterBall(target, message)?.takeIf { it != WaterBallResult.ANGEL } ?: WaterBallResult.NOT_FOUND
+        }
+    }
+
+    /**
+     * 用 Ctrl-R 回最後一顆水球（[target] 是最後丟水球來的人時先走這條；名單上找不到他時也走：隱身的人名單上看不到，卻丟得了水球給你）
+     * （pttbbs `wmsg_handle_ctrl_r_default`：照那顆水球記的連線找人，不看隱身）。在主選單按 Ctrl-R：
+     * 1. 沒反應：PTT 這次連線沒有收過水球，回不了（回 null）
+     * 2. 最下面一列把那顆水球再畫一次（不算新的，見 [publish]），第 0 列問「訊息傳過去: 」；
+     *    自己的呼叫器是拔掉或防水時先問要不要打開，同 [throwWaterBall] 答 n
+     * 3. 打內容 Enter → 第 0 列「丟代號: 內容 [Y/n]: 」：代號是 [target] 才答 y；是別人（最後丟水球來的不是他）答 n、回 null
+     * 4. 結果同 [throwWaterBall]；做完 PTT 把原來的畫面畫回來
+     * 只認一般的水球模式；設成一對一模式（`UF_WMSG_OFO`）的 Ctrl-R 是另一個畫面，認不出來就左鍵離開、報錯。
+     */
+    private suspend fun replyToLastWaterBall(target: String, message: String): WaterBallResult? {
+        val main = goToMainMenu()
+        replaying = true
+        try {
+            var page = pressOrNothing(Keys.ctrl('R'), main) {
+                isReplyPrompt(it.screen) || isAngelPrompt(it.screen) || isPagerQuestion(it.screen) || it is Page.PressAnyKey
+            } ?: return null
+            if (isPagerQuestion(page.screen)) {
+                page = press("n" + Keys.ENTER, page) { !isPagerQuestion(it.screen) }
+                if (!isReplyPrompt(page.screen) && !isAngelPrompt(page.screen)) return WaterBallResult.PAGER_OFF
+            }
+            // 最後那顆是小天使、小主人的：不在這裡回（finally 按 Ctrl-C 取消）
+            if (isAngelPrompt(page.screen)) return WaterBallResult.ANGEL
+            if (!isReplyPrompt(page.screen)) return waterBallFailure(page.screen.lines.last()) ?: unexpectedAnyKey(page)
+            val confirm = press(message + Keys.ENTER, page) { isWaterConfirm(it.screen) || it is Page.PressAnyKey || it is Page.MainMenu }
+            if (!isWaterConfirm(confirm.screen)) {
+                return waterBallFailure(confirm.screen.lines.last())
+                    ?: if (confirm is Page.PressAnyKey) unexpectedAnyKey(confirm) else throw UnexpectedScreenException("PTT 沒有問要不要丟，沒有丟", confirm.screen)
+            }
+            // 「丟代號: 」：最後丟水球來的是別人就不丟（finally 答 n）
+            if (!confirm.screen.lines.first().trimStart().startsWith("丟$target:", ignoreCase = true)) return null
+            val bottoms = LinkedHashSet<String>()
+            try {
+                send("y" + Keys.ENTER)
+                awaitPage(after = confirm.screen) { p ->
+                    bottoms += p.screen.lines.last()
+                    !isWaterConfirm(p.screen) && !isReplyPrompt(p.screen)
+                }
+            } catch (e: UnexpectedScreenException) {
+                return bottoms.firstNotNullOfOrNull(::waterBallFailure) ?: WaterBallResult.UNKNOWN
+            }
+            return bottoms.firstNotNullOfOrNull(::waterBallFailure)
+                ?: if (bottoms.any { it.contains("砸過去") || it.contains("再補上一粒") }) WaterBallResult.SENT else WaterBallResult.PROBABLY_SENT
+        } finally {
+            withContext(NonCancellable) {
+                try {
+                    var page = awaitQuiet()
+                    var cancelled = false
+                    repeat(MAX_STEPS) {
+                        val screen = page.screen
+                        page = when {
+                            page is Page.MainMenu -> return@withContext
+                            isWaterConfirm(screen) || isPagerQuestion(screen) -> press("n" + Keys.ENTER, page) { true }
+                            isReplyPrompt(screen) || isAngelPrompt(screen) -> press(Keys.ctrl('C'), page) { true }
+                            page is Page.PressAnyKey -> press(Keys.ENTER, page) { true }
+                            // 認不出來：可能是沒見過的輸入框（左鍵在裡面沒有用），先 Ctrl-C 取消一次，再左鍵離開；都沒反應就算了
+                            page is Page.Unknown && !cancelled -> {
+                                cancelled = true
+                                pressOrNothing(Keys.ctrl('C'), page) { true } ?: pressOrNothing(Keys.LEFT, page) { true } ?: return@withContext
+                            }
+                            page is Page.Unknown -> pressOrNothing(Keys.LEFT, page) { true } ?: return@withContext
+                            else -> return@withContext
+                        }
+                    }
+                } catch (_: UnexpectedScreenException) {
+                } catch (_: SessionClosedException) {
+                } finally {
+                    replaying = false
+                }
+            }
+        }
+    }
+
+    /** 第 0 列在問回水球的內容：「訊息傳過去: 」（pttbbs `wmsg.c` 的 `PROMPT_TO`）。 */
+    private fun isReplyPrompt(screen: Screen): Boolean = screen.lines.first().trimStart().startsWith("訊息傳過去")
+
+    /**
+     * 第 0 列在問回小天使、小主人的內容：「再問一次: 」「回答小主人: 」（pttbbs `wmsg.c` 的 `PROMPT_ANGEL_AGAIN`、`PROMPT_ANGEL_ANSWER`：
+     * 最後那顆水球是小天使丟來的、小主人丟來的時候，Ctrl-R 問的是這個，不是「訊息傳過去: 」）。
+     */
+    private fun isAngelPrompt(screen: Screen): Boolean =
+        screen.lines.first().trimStart().let { it.startsWith("再問一次") || it.startsWith("回答小主人") }
+
+    /** 使用者名單 [list] 上對第 [row] 列的 [target] 按 `w` 丟 [message]（[throwWaterBall] 的第 1 步起）。 */
+    private suspend fun throwAtRow(list: Page.UserList, target: String, row: Int, message: String): WaterBallResult {
+        if (ScreenParser.pagerOf(list.screen, target, row)?.blocksWaterballs == true) return WaterBallResult.REJECTED
+        val onTarget = cursorOnUser(list, target, row)
+        var page = pressOrNothing("w", onTarget) { isWaterPrompt(it.screen) || isPagerQuestion(it.screen) || it is Page.PressAnyKey }
+            ?: return WaterBallResult.REJECTED
+        if (isPagerQuestion(page.screen)) {
+            page = press("n" + Keys.ENTER, page) { !isPagerQuestion(it.screen) }
+            if (!isWaterPrompt(page.screen)) return WaterBallResult.PAGER_OFF
+        }
+        if (page is Page.PressAnyKey && !isWaterPrompt(page.screen)) return waterBallFailure(page.screen.lines.last()) ?: unexpectedAnyKey(page)
+        // 「丟代號:」：整個代號都要對（只看有沒有包含的話，代號是別人代號的一部分也會過）
+        if (!page.screen.lines.first().trimStart().startsWith("丟$target:", ignoreCase = true)) {
+            throw UnexpectedScreenException("PTT 問的不是丟給 $target 的水球，沒有丟", page.screen)
+        }
+        val confirm = press(message + Keys.ENTER, page) { isWaterConfirm(it.screen) || it is Page.PressAnyKey || it is Page.UserList }
+        if (!isWaterConfirm(confirm.screen)) {
+            return waterBallFailure(confirm.screen.lines.last())
+                ?: if (confirm is Page.PressAnyKey) unexpectedAnyKey(confirm) else throw UnexpectedScreenException("PTT 沒有問要不要丟，沒有丟", confirm.screen)
+        }
+        // 從這裡開始可能已經丟出去了：出錯不丟例外
+        val bottoms = LinkedHashSet<String>()
+        try {
+            send("y" + Keys.ENTER)
+            awaitPage(after = confirm.screen) { p ->
+                bottoms += p.screen.lines.last()
+                !isWaterConfirm(p.screen) && !isWaterPrompt(p.screen)
+            }
+        } catch (e: UnexpectedScreenException) {
+            return bottoms.firstNotNullOfOrNull(::waterBallFailure) ?: WaterBallResult.UNKNOWN
+        }
+        return bottoms.firstNotNullOfOrNull(::waterBallFailure)
+            // 「訊息砸過去了! 」「再補上一粒! 」
+            ?: if (bottoms.any { it.contains("砸過去") || it.contains("再補上一粒") }) WaterBallResult.SENT else WaterBallResult.PROBABLY_SENT
+    }
+
+    /** 還沒問要不要丟就跳出認不得的任意鍵訊息：沒有丟，把 PTT 的話丟出來（不猜成對方不在站上）。 */
+    private fun unexpectedAnyKey(page: Page): Nothing {
+        val said = page.screen.lines.last().replace("[按任意鍵繼續]", "").replace("◆", "").trim()
+        throw UnexpectedScreenException(if (said.isEmpty()) "PTT 沒有問水球的內容，沒有丟" else "PTT 說：$said", page.screen)
+    }
+
+    /** 最下面一列是不是丟不出去的訊息（pttbbs `my_write` 的 `outmsg`／`vmsg`）；不是回 null。 */
+    private fun waterBallFailure(bottom: String): WaterBallResult? = when {
+        // 「糟糕! 對方已落跑了(不在站上)! 」；BePTT 還認「不在線上」
+        bottom.contains("落跑") || bottom.contains("不在站上") || bottom.contains("不在線上") -> WaterBallResult.OFFLINE
+        // 「糟糕! 對方拒收了! 」（對方是拔掉、防水，或只收好友而你不是）；BePTT 還認「防水」
+        bottom.contains("拒收") || bottom.contains("防水") -> WaterBallResult.REJECTED
+        // 「糟糕! 對方不行了! (收到太多訊息) 」
+        bottom.contains("不行了") -> WaterBallResult.FULL
+        // 「糟糕! 沒打中! 」「系統連線服務異常，請稍候再試。」「抱歉，目前系統異常，暫時無法傳送資料。」
+        bottom.contains("沒打中") || bottom.contains("異常") -> WaterBallResult.FAILED
+        else -> null
+    }
+
+    /** 第 0 列在問水球的內容：「丟代號:」（pttbbs `call_in` 的 `PROMPT_STD`；BePTT 也是認開頭的「丟」、沒有「[Y/n]」）。 */
+    private fun isWaterPrompt(screen: Screen): Boolean = screen.lines.first().trimStart().let { it.startsWith("丟") && !it.contains("[Y/n]") }
+
+    /** 第 0 列在問要不要丟：「丟代號: 內容 [Y/n]: 」（pttbbs `my_write_confirm_send` 的 `PROMPT_VERIFY`）。 */
+    private fun isWaterConfirm(screen: Screen): Boolean = screen.lines.first().trimStart().let { it.startsWith("丟") && it.contains("[Y/n]") }
+
+    /** 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:」（pttbbs `my_write_check_wmsg_status`：自己是拔掉或防水時問；BePTT 也認這幾個字）。 */
+    private fun isPagerQuestion(screen: Screen): Boolean = screen.lines.last().contains("呼叫器目前設定為關閉")
+
+    /**
+     * 從 [from] 按 PgDn 一頁一頁往下找 [id]，最多 [USER_LIST_SEARCH_PAGES] 頁：翻到有他的那頁就回那頁，翻完還沒有回最後翻到的那頁。
+     * 最後一頁再按 PgDn 會回到第一頁（pttbbs `userlist_cmd_pgdn`），靠頁數上限停下來。
+     */
+    private suspend fun pageDownTo(from: Page.UserList, id: String): Page.UserList {
+        var page = from
+        repeat(USER_LIST_SEARCH_PAGES) {
+            page = pressOrNothing(Keys.PAGE_DOWN, page) { it is Page.UserList } as? Page.UserList ?: return page
+            if (ScreenParser.userRow(page.screen, id) != null) return page
+        }
+        return page
+    }
+
+    /** 使用者名單上把游標用上下鍵移到 [id] 在的第 [target] 列；游標認不出來就用終端的游標那一列。 */
+    private suspend fun cursorOnUser(list: Page.UserList, id: String, target: Int): Page.UserList {
+        val cursor = ScreenParser.userListCursor(list.screen) ?: list.screen.cursorRow
+        if (cursor == target) return list
+        val move = if (target > cursor) Keys.DOWN.repeat(target - cursor) else Keys.UP.repeat(cursor - target)
+        return press(move, list) { it is Page.UserList && ScreenParser.userRow(it.screen, id) != null } as Page.UserList
+    }
+
+    /**
+     * 走到使用者名單、讓 [id] 那一列出現在畫面上，把名單交給 [block]（[id] 不在站上、找不到是 null；它可以繼續在名單上按鍵）。
+     * 畫面上沒有 [id]：列全部的名單按 `s`（「請輸入使用者代號:」）打代號 Enter 跳過去，輸入框沒有收（還停在那裡）就 Ctrl-C 取消；
+     * 只列好友的名單不能搜尋，先按 `f` 換成列全部。做完（或 [block] 失敗）把問到一半的取消掉、換過的「只列好友」換回來、左鍵退回主選單。
+     *
+     * 搜尋跳到的那一頁不一定有他（pttbbs `userlist_search_online_user` 算第幾頁時不數隱身的人、好友、與我為友的人，
+     * `pickup` 畫那一頁時又把他們算進位置），只會跳得比他前面、不會跳過頭。所以搜尋有跳（[ScreenParser.userListHeads] 跟按 `s` 之前不一樣）、
+     * 畫面上還沒有他，就按 PgDn 往下翻著找（[pageDownTo]）。沒跳（PTT 不認這個代號：不在站上、隱身、把你設成壞人）就不翻。
+     */
+    private suspend fun <T> inUserList(id: String, block: suspend (Page.UserList?) -> T): T {
         val main = goToMainMenu()
         val talk = press("t" + Keys.ENTER, main, ::isTalkMenu)
         var list = pressMenuItem(talk, "休閒聊天區", USER_LIST_ITEM) { it is Page.UserList } as Page.UserList
         var switched = false
         try {
-            var mode = ScreenParser.pagerOf(list.screen, id)
-            if (mode == null) {
-                if (list.friendsOnly) {
-                    list = press("f", list) { it is Page.UserList && !it.friendsOnly } as Page.UserList
-                    switched = true
-                    mode = ScreenParser.pagerOf(list.screen, id)
-                }
-                if (mode == null) {
-                    val prompt = press("s", list) { p -> p.screen.lines.any { it.contains("請輸入使用者代號") } }
-                    // 打完 Enter 名單整個重畫、游標停在自己那列；輸入框那列（第 1 列）換回人數
-                    list = press(clean(id) + Keys.ENTER, prompt) { p ->
-                        p is Page.UserList && p.screen.lines.none { it.contains("請輸入使用者代號") }
-                    } as Page.UserList
-                    mode = ScreenParser.pagerOf(list.screen, id)
-                }
+            if (ScreenParser.userRow(list.screen, id) == null && list.friendsOnly) {
+                list = press("f", list) { it is Page.UserList && !it.friendsOnly } as Page.UserList
+                switched = true
             }
-            if (mode == null) throw UnexpectedScreenException("在使用者名單上找不到自己，讀不到呼叫器的狀態", list.screen)
-            return block(list, mode)
+            if (ScreenParser.userRow(list.screen, id) == null) {
+                val before = ScreenParser.userListHeads(list.screen)
+                val prompt = press("s", list) { isUserIdPrompt(it.screen) }
+                send(clean(id) + Keys.ENTER)
+                // 沒有這個人：輸入框可能不收、一直停在那裡（等一下還在就 Ctrl-C 取消），或跳一個任意鍵的訊息
+                var after = withTimeoutOrNull(SHORT_TIMEOUT_MS) { awaitPage(after = prompt.screen) { !isUserIdPrompt(it.screen) } }
+                    ?: press(Keys.ctrl('C'), awaitQuiet()) { !isUserIdPrompt(it.screen) }
+                if (after is Page.PressAnyKey) after = press(Keys.ENTER, after) { it !is Page.PressAnyKey }
+                list = after as? Page.UserList ?: throw UnexpectedScreenException("搜尋之後沒有回到使用者名單", after.screen)
+                if (ScreenParser.userRow(list.screen, id) == null && ScreenParser.userListHeads(list.screen) != before) list = pageDownTo(list, id)
+            }
+            return block(list.takeIf { ScreenParser.userRow(it.screen, id) != null })
         } finally {
             // 盡量退回主選單；這裡再出錯就算了（下一個操作自己會從現在的畫面走）
             withContext(NonCancellable) {
                 try {
                     var page = awaitQuiet()
-                    if (switched && page is Page.UserList && !page.friendsOnly) page = press("f", page) { it is Page.UserList && it.friendsOnly }
-                    if (page is Page.UserList) page = press(Keys.LEFT, page) { it !is Page.UserList && it !is Page.Unknown }
-                    if (isTalkMenu(page)) press(Keys.LEFT, page) { it is Page.MainMenu }
+                    repeat(MAX_STEPS) {
+                        val screen = page.screen
+                        page = when {
+                            page is Page.MainMenu -> return@withContext
+                            isWaterConfirm(screen) || isPagerQuestion(screen) -> press("n" + Keys.ENTER, page) { true }
+                            isWaterPrompt(screen) || isUserIdPrompt(screen) -> press(Keys.ctrl('C'), page) { true }
+                            page is Page.PressAnyKey -> press(Keys.ENTER, page) { true }
+                            page is Page.UserList && switched && !(page as Page.UserList).friendsOnly -> {
+                                switched = false
+                                press("f", page) { it is Page.UserList }
+                            }
+                            page is Page.UserList || isTalkMenu(page) -> press(Keys.LEFT, page) { it !is Page.Unknown }
+                            else -> return@withContext
+                        }
+                    }
                 } catch (_: UnexpectedScreenException) {
                 } catch (_: SessionClosedException) {
                 }
             }
         }
     }
+
+    /** 使用者名單按 `s` 的輸入框（pttbbs `CompleteOnlineUser`：第 1 列「請輸入使用者代號:」）。 */
+    private fun isUserIdPrompt(screen: Screen): Boolean = screen.lines.any { it.contains("請輸入使用者代號") }
 
     /**
      * 讀自己的簽名檔（App 設定頁「預設簽名檔」的預覽）：走到主選單，`u` Enter 進【個人設定區】，游標移到「【個人檔案】」那項 Enter，
@@ -1982,6 +2324,12 @@ class Session(
         /** 刪文、改標題、編輯這些 PTT 不給做時一個字都不回的操作：等多久沒反應就算了。 */
         const val SHORT_TIMEOUT_MS = 4_000L
 
+        /**
+         * 收到水球之後試送第一個鍵（[sendPastWaterBall]）：等多久 PTT 一個 byte 都沒回，就算那個鍵被拿去收掉水球了。
+         * 太短的話 PTT 慢一點就會把第一個鍵多送一次；太長的話被吃掉時要多等這麼久才補送。
+         */
+        const val WATER_BALL_KEY_MS = 2_000L
+
         /** 找板名的候選清單最多翻幾頁（一頁一百多個）。 */
         const val MAX_COMPLETION_PAGES = 4
 
@@ -2005,6 +2353,21 @@ class Session(
 
         /** 【休閒聊天區】裡進使用者名單的那一項（pttbbs `talklist`：「Users 線上使用者列表」）。 */
         private const val USER_LIST_ITEM = "線上使用者"
+
+        /**
+         * 使用者名單搜尋之後最多往下翻幾頁找人（[pageDownTo]）。一頁 20 人，跳到的頁跟他差「排在他前面的隱身的人、好友、與我為友的人」那麼多個位置，
+         * 50 頁可以差到 1000 個；每翻一頁一來一回，大約 0.1～0.3 秒。
+         */
+        const val USER_LIST_SEARCH_PAGES = 50
+
+        /** 使用者代號：2～12 個英數字、英文字母開頭（pttbbs `is_validuserid`）。水球的「★」後面不是這個樣子的（「暱稱小天使」）不是代號。 */
+        private val BARE_USER_ID = Regex("""[A-Za-z][A-Za-z0-9]{1,11}""")
+
+        /** 丟水球時同一個代號最多試名單上的幾列（對方同時登入好幾個）。 */
+        const val USER_LIST_SAME_ID_ROWS = 5
+
+        /** 一顆水球最多幾個 byte（pttbbs `my_write` 的 `getdata(…, 56, …)`：最多 55，留一格）。 */
+        const val WATER_BALL_MAX_BYTES = 54
 
         /** 【個人設定區】裡放名片檔、簽名檔的那一項（pttbbs `userlist`：「My Files 【個人檔案】 (名片,簽名檔...)」）。 */
         private const val MY_FILES_ITEM = "【個人檔案】"

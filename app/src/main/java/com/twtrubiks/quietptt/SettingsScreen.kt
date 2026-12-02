@@ -156,6 +156,11 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
                 onClick = { choosingPager = true },
             )
 
+            SwitchRow(
+                "收到水球時提醒", "App 開著時在畫面上面跳一條；關掉只是不提醒，水球照樣記在「我」的水球頁",
+                "notify_water_balls_switch", container.notifyWaterBalls.value, container.notifyWaterBalls::set,
+            )
+
             SectionHeader("資料")
             SettingRow(
                 "清除搜尋紀錄",

@@ -145,6 +145,7 @@ fun ArticleScreen(
     onReply: (title: String, author: String) -> Unit = { _, _ -> },
     onSearch: (ArticleSearch) -> Unit = {},
     onMail: (to: String, title: String) -> Unit = { _, _ -> },
+    onWaterBall: (String) -> Unit = {},
     onTerminal: () -> Unit,
     onBack: () -> Unit,
     signedAs: String? = null,
@@ -592,7 +593,9 @@ fun ArticleScreen(
             }
         }
     }
-    queried?.let { id -> UserInfoDialog(session, id, onDismiss = { queried = null }) }
+    queried?.let { id ->
+        UserInfoDialog(session, id, onDismiss = { queried = null }, onWaterBall = onWaterBall.takeUnless { id.equals(account, ignoreCase = true) })
+    }
     if (infoOpen) {
         ArticleInfoDialog(
             session,

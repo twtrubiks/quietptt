@@ -8,10 +8,12 @@ import com.twtrubiks.quietptt.core.transport.WebSocketTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
- * 啟動時什麼都不做：不碰網路、不初始化任何 SDK。只掛上「退到背景就斷線」的觀察者。
+ * 啟動時什麼都不做：不碰網路、不初始化任何 SDK。只掛上「退到背景就斷線」的觀察者（水球也靠它知道現在在不在前景）。
  * （「自動登入」是畫面到了前景才由那個觀察者發起，不在這裡。）
  */
 class QuietPttApplication : Application() {
@@ -19,7 +21,7 @@ class QuietPttApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container.connection.watchForeground()
+        container.connection.watchForeground { container.waterBalls.foreground(it) }
     }
 }
 
@@ -74,6 +76,12 @@ class AppContainer(context: Context) {
     /** 發文頁、回文頁打開時先選好的簽名檔（[SIGNATURES] 裡的一個：`0` 不加、`1`～`9`、`x` 隨機；預設 `0`）。寫信不看這個。 */
     val defaultSignature = StringSetting(settings, "default_signature", "0")
 
+    /** 收到水球時在畫面上面跳一條提醒（預設開）。關掉只是不提醒：水球照樣記在水球頁；要別人丟不進來是 PTT 的呼叫器。 */
+    val notifyWaterBalls = BoolSetting(settings, "notify_water_balls", true)
+
+    /** 這次開 App 收到、丟出去的水球，只在記憶體（[WaterBalls]）。 */
+    val waterBalls = WaterBalls()
+
     /** 帳號與加密過的密碼，另一份 SharedPreferences（不備份、不隨換機傳輸）。 */
     val credentials = Credentials(context.getSharedPreferences("account", Context.MODE_PRIVATE))
 
@@ -99,6 +107,18 @@ class AppContainer(context: Context) {
         kickOtherLogins = { kickOtherLogins.value },
         backgroundGraceMs = { backgroundGrace.value.ms },
     ) { newTransport() }
+
+    init {
+        // 水球是 PTT 自己畫到畫面上的（不用問、不用輪詢）：登入著就收，連線換了收新的那條。這個 collect 不會丟例外
+        scope.launch {
+            connection.state.collectLatest { state ->
+                if (state is ConnectionState.Online) {
+                    waterBalls.signedIn(state.account)
+                    state.session.waterBalls.collect { waterBalls.received(it, notifyWaterBalls.value) }
+                }
+            }
+        }
+    }
 
     fun newTransport(): Transport = when (transport.value) {
         TransportKind.SSH -> SshTransport()

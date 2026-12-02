@@ -302,12 +302,13 @@ class Connection(
         disconnect(null)
     }
 
-    /** 在 `Application.onCreate` 掛上：整個 App（不是單一 Activity）的前景／背景。 */
-    fun watchForeground() {
+    /** 在 `Application.onCreate` 掛上：整個 App（不是單一 Activity）的前景／背景。[onForeground]：到了前景（true）、退到背景（false）時叫一次。 */
+    fun watchForeground(onForeground: (Boolean) -> Unit = {}) {
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStop(owner: LifecycleOwner) {
                     inBackground = true
+                    onForeground(false)
                     backgroundTimer?.cancel()
                     val graceMs = backgroundGraceMs()
                     backgroundTimer = scope.launch {
@@ -329,6 +330,7 @@ class Connection(
                     } else {
                         resumeIfDropped()
                     }
+                    onForeground(true)
                 }
             },
         )

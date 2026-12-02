@@ -130,23 +130,63 @@ object ScreenParser {
     }
 
     /**
-     * 使用者名單（[Page.UserList]）上 [id] 那一列的呼叫器狀態；畫面上沒有那個人回 null。
+     * 使用者名單（[Page.UserList]）上 [id] 在第幾列；畫面上沒有那個人回 null。
      * pttbbs `draw_pickup` 一列是「序號、呼叫器記號（`pagerchar`「* -Wf」）、隱身記號、代號（13 格）、暱稱…」：
-     * 找代號（前後不是英數字，不分大小寫；只看前 [USER_LIST_ID_COLS] 欄，暱稱裡寫了代號的不算）在第 3 列到倒數第 2 列的哪一列，
-     * 看代號前面兩格有沒有「*」「-」「W」「f」；都沒有就是打開。**照原始碼與 BePTT 寫的，沒有真機畫面**。
+     * 找代號（前後不是英數字，不分大小寫；只看前 [USER_LIST_ID_COLS] 欄，暱稱裡寫了代號的不算）在第 3 列到倒數第 2 列的哪一列。
+     * **照原始碼與 BePTT 寫的，沒有真機畫面**。
      */
-    fun pagerOf(screen: Screen, id: String): PagerMode? {
-        if (id.isBlank()) return null
-        val wanted = Regex("""(?<![A-Za-z0-9])${Regex.escape(id)}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
-        for (row in USER_LIST_FIRST_ROW until screen.rows - 1) {
-            val head = screen.text(row, 0, USER_LIST_ID_COLS)
-            val at = wanted.find(head)?.range?.first ?: continue
-            // 代號前面都是 ASCII（序號與記號），字元位置就是欄位
-            val marks = head.substring((at - 2).coerceAtLeast(0), at)
-            return PagerMode.entries.firstOrNull { it.mark != ' ' && it.mark in marks } ?: PagerMode.ON
-        }
-        return null
+    fun userRow(screen: Screen, id: String): Int? = userRows(screen, id).firstOrNull()
+
+    /** 使用者名單上 [id] 在的每一列（同時登入好幾個的人一個連線一列）；認法同 [userRow]。 */
+    fun userRows(screen: Screen, id: String): List<Int> {
+        val wanted = userIdPattern(id) ?: return emptyList()
+        return (USER_LIST_FIRST_ROW until screen.rows - 1).filter { wanted.containsMatchIn(screen.text(it, 0, USER_LIST_ID_COLS)) }
     }
+
+    /**
+     * 使用者名單每一列最前面到代號那段（游標、編號、呼叫器記號、代號，前 [USER_LIST_ID_COLS] 欄）：比按鍵前後的名單換了頁、游標動了沒有。
+     * 後面的閒置時間每次重畫都會變，不比。
+     */
+    fun userListHeads(screen: Screen): List<String> = (USER_LIST_FIRST_ROW until screen.rows - 1).map { screen.text(it, 0, USER_LIST_ID_COLS) }
+
+    /** 使用者名單的游標在第幾列：那列最前面是「>」或「●」（pttbbs `cursor_show`）；找不到回 null。 */
+    fun userListCursor(screen: Screen): Int? =
+        (USER_LIST_FIRST_ROW until screen.rows - 1).firstOrNull { row -> screen.lines[row].trimStart().let { it.startsWith(">") || it.startsWith("●") } }
+
+    /**
+     * 使用者名單上 [id] 那一列（[row]，沒給就是 [userRow]）的呼叫器狀態：看代號前面兩格有沒有「*」「-」「W」「f」，都沒有就是打開。畫面上沒有那個人回 null。
+     */
+    fun pagerOf(screen: Screen, id: String, row: Int? = userRow(screen, id)): PagerMode? {
+        if (row == null) return null
+        val head = screen.text(row, 0, USER_LIST_ID_COLS)
+        val at = userIdPattern(id)?.find(head)?.range?.first ?: return null
+        // 代號前面是序號與記號（游標的「●」是一個字）：前面兩個字就是記號那兩格
+        val marks = head.substring((at - 2).coerceAtLeast(0), at)
+        return PagerMode.entries.firstOrNull { it.mark != ' ' && it.mark in marks } ?: PagerMode.ON
+    }
+
+    private fun userIdPattern(id: String): Regex? =
+        id.takeIf { it.isNotBlank() }?.let { Regex("""(?<![A-Za-z0-9])${Regex.escape(it.trim())}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE) }
+
+    /**
+     * 最下面一列是不是別人丟來的水球（pttbbs `show_call_in`：`outmsg` 在最下面一列畫亮黃字青底的「★代號」、接白字紫底的「 內容 」）：
+     * 第 0 欄是「★」、有底色（文章列表置底文的「★」不在第 0 欄，也沒有底色），後面是代號、一個空白、內容。不是就回 null。
+     * **照原始碼寫的，沒有真機畫面**。
+     */
+    fun waterBall(screen: Screen): WaterBall? {
+        val row = screen.rows - 1
+        val first = screen.cells[row].firstOrNull() ?: return null
+        if (first.ch != '★' || (first.attr.bg == Attr.DEFAULT_BG && !first.attr.reverse)) return null
+        val match = WATER_BALL.matchEntire(screen.lines[row].trimEnd()) ?: return null
+        return WaterBall(match.groupValues[1], match.groupValues[2].trim())
+    }
+
+    /**
+     * 最下面一列的水球是不是小主人丟給小天使的（pttbbs `format_msg`：`MSGMODE_TOANGEL` 的「★代號」是亮白字青底，其他的是亮黃字青底）：
+     * 認第 0 欄「★」的前景是白色。不是水球回 false。**照原始碼寫的，沒有真機畫面**。
+     */
+    fun waterBallToAngel(screen: Screen): Boolean =
+        waterBall(screen) != null && screen.cells[screen.rows - 1].first().attr.let { it.fg == WHITE && !it.reverse }
 
     /**
      * 標題列有沒有寫「你有新信件」（pttbbs `menu.c` 的 `redraw_title`：`ISNEWMAIL` 時把中間那格的字換成紅底閃爍的「你有新信件」，照原始碼寫的）。
@@ -608,6 +648,12 @@ object ScreenParser {
 
     /** 列表從第 3 列（0 起算）開始：第 0 列標題、第 1 列說明、第 2 列欄位名稱。 */
     private const val LIST_FIRST_ROW = 3
+
+    /** ANSI 的白色（`37`）。 */
+    private const val WHITE = 7
+
+    /** 水球那一列：「★代號 內容」（內容可以是空的）。 */
+    private val WATER_BALL = Regex("""★(\S+)(?: (.*))?""")
 
     /** 使用者名單第 0 列標題、第 1 列人數、第 2 列欄名，第 3 列起一列一個人（pttbbs `draw_pickup`）。 */
     private const val USER_LIST_FIRST_ROW = 3

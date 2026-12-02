@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -116,6 +117,7 @@ fun HomeScreen(
     onWriteMail: () -> Unit,
     onSearchBoards: () -> Unit,
     onTerminal: () -> Unit,
+    onWaterBalls: () -> Unit = {},
     onSettings: () -> Unit,
     onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
@@ -152,7 +154,7 @@ fun HomeScreen(
                 HomeTab.CLASSES -> ClassesTab(session, active, onOpenClass, onTerminal)
                 HomeTab.HOT -> HotTab(session, active, onOpenBoard, onTerminal)
                 HomeTab.MAIL -> MailTab(session, active, onOpenMail, onWriteMail, onTerminal)
-                HomeTab.ME -> MeTab(session, account, active, onSettings, onTerminal, onSwitchAccount, onLogout)
+                HomeTab.ME -> MeTab(session, account, active, onSettings, onTerminal, onWaterBalls, onSwitchAccount, onLogout)
             }
         }
         NavigationBar {
@@ -170,7 +172,8 @@ fun HomeScreen(
 }
 
 /**
- * 「我」：上面是代號（第一個字的圓形頭像）與 PTT 給的資料，下面兩欄的格子：設定、終端畫面、切換帳號（[onSwitchAccount]：登出、登入頁直接到帳號列表）、登出。
+ * 「我」：上面是代號（第一個字的圓形頭像）與 PTT 給的資料，下面兩欄的格子：設定、終端畫面、水球（[onWaterBalls]：水球頁；有沒看的就寫幾顆）、
+ * 切換帳號（[onSwitchAccount]：登出、登入頁直接到帳號列表）、登出。
  * 資料是 [Session.queryUser] 查自己（PTT 會走到主選單）：第一次停在這頁時查一次，查到的留著（存在 saved state，跟著 [account]），
  * 之後停在這頁不再查；代號右邊的「重新整理」再查一次。查的時候轉圈，查不到說原因與「重試」；格子不用等 PTT，一直都在。
  */
@@ -181,9 +184,11 @@ private fun MeTab(
     active: Boolean,
     onSettings: () -> Unit,
     onTerminal: () -> Unit,
+    onWaterBalls: () -> Unit,
     onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
 ) {
+    val unreadWaterBalls = LocalContext.current.container.waterBalls.unread
     var info by rememberSaveable(account, stateSaver = UserInfoSaver) { mutableStateOf<UserInfo?>(null) }
     val navigation = rememberNavigation(session, "me", enabled = active && info == null) {
         info = queryUser(account) ?: throw IllegalStateException("PTT 查不到 $account 的資料")
@@ -244,6 +249,14 @@ private fun MeTab(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MeTile("設定", Icons.Filled.Settings, "settings_button", onSettings, Modifier.weight(1f))
                 MeTile("終端畫面", AppIcons.Terminal, "terminal_button", onTerminal, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MeTile(
+                    if (unreadWaterBalls > 0) "水球（$unreadWaterBalls）" else "水球",
+                    AppIcons.Comment, "water_balls_button", onWaterBalls, Modifier.weight(1f),
+                )
+                // 湊成兩欄：右邊空著
+                Spacer(Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MeTile("切換帳號", Icons.Filled.Refresh, "switch_account", onSwitchAccount, Modifier.weight(1f))

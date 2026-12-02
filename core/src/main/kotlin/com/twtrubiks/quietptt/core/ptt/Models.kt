@@ -236,7 +236,9 @@ data class UserInfo(
 
 /**
  * 呼叫器的狀態（pttbbs `PAGER_*`）：誰可以丟水球給你。[mark] 是使用者名單上代號前面那格的記號（pttbbs `pagerchar`「* -Wf」，BePTT 也是這五個），
- * [label] 是 PTT 的叫法，[blocksWaterballs] 是這個狀態下別人丟不進來（BePTT 也把「-」「W」當成丟不了）。
+ * [label] 是 PTT 的叫法，[blocksWaterballs] 是這個狀態下誰都丟不進來：拔掉與防水（pttbbs `wmsg.c` 的 `my_write_is_rejected`：
+ * `WMSG_DISABLE`、`WMSG_ANTIWB` 一律「對方拒收了」；防水的在名單上連 `w` 都不給按，拔掉的打完內容才說拒收）。
+ * 「好友」是丟的人不是好友才拒收。
  * 在使用者名單按 `p` 照 關閉 → 打開 → 拔掉 → 防水 → 好友 的順序輪（`t_pager`）。
  */
 enum class PagerMode(val mark: Char, val label: String, val blocksWaterballs: Boolean = false) {
@@ -245,6 +247,47 @@ enum class PagerMode(val mark: Char, val label: String, val blocksWaterballs: Bo
     UNPLUGGED('-', "拔掉", blocksWaterballs = true),
     WATERPROOF('W', "防水", blocksWaterballs = true),
     FRIENDS('f', "好友"),
+}
+
+/**
+ * 別人丟來的一顆水球（pttbbs `show_call_in` 畫在最下面一列的「★代號 內容」）：[from] 是誰丟的，[text] 是內容。
+ */
+data class WaterBall(val from: String, val text: String)
+
+/** 丟水球（[Session.throwWaterBall]）的結果。 */
+enum class WaterBallResult {
+    /** PTT 說「訊息砸過去了」「再補上一粒」。 */
+    SENT,
+
+    /** 確認之後 PTT 回到原來的畫面，沒有看到成功或失敗的訊息（訊息一閃就被重畫蓋掉；用 Ctrl-R 回的多半是這個）：應該丟出去了。 */
+    PROBABLY_SENT,
+
+    /** PTT 說對方不在站上（「對方已落跑了(不在站上)」），名單上那個代號的每一列都試過了。 */
+    OFFLINE,
+
+    /** 使用者名單上找不到對方（下站了、隱身了，或把你設成壞人），他也不是最後一個丟水球來的（Ctrl-R 回不了）。 */
+    NOT_FOUND,
+
+    /** 對方不收：呼叫器是拔掉、防水，或只收好友而你不是（「對方拒收了」；按 `w` 沒反應也算）。 */
+    REJECTED,
+
+    /** 對方收到太多水球還沒看（「對方不行了」）。 */
+    FULL,
+
+    /** PTT 說沒丟到（「沒打中」、系統異常）。 */
+    FAILED,
+
+    /** 小天使、小主人丟來的水球：不在這裡回（PTT 回它們的問法不一樣；從名單回小主人會露出自己的代號），沒有丟。 */
+    ANGEL,
+
+    /**
+     * 自己的呼叫器是拔掉或防水（對方回不了），PTT 問「您的呼叫器目前設定為關閉。要打開它嗎」（pttbbs `my_write_check_wmsg_status`；
+     * 字寫「關閉」，但關閉時不會問）；App 答不要、不替使用者改設定，沒有丟。
+     */
+    PAGER_OFF,
+
+    /** 確認之後畫面不對、等不到結果：不知道丟出去了沒，不會自動再丟一次。 */
+    UNKNOWN,
 }
 
 /**

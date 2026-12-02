@@ -51,7 +51,7 @@ fun sentFromLabel(custom: String): String {
 fun pagerNote(mode: PagerMode): String = when (mode) {
     PagerMode.ON -> "大家都可以丟水球、找你聊天"
     PagerMode.OFF -> "水球照收；不是好友的不能找你聊天"
-    PagerMode.UNPLUGGED -> "誰都不能丟水球、找你聊天"
+    PagerMode.UNPLUGGED -> "誰都不能丟水球給你、找你聊天"
     PagerMode.WATERPROOF -> "誰都不能丟水球給你"
     PagerMode.FRIENDS -> "只收好友的水球"
 }
