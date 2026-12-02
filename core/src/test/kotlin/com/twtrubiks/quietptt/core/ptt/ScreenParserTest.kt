@@ -233,6 +233,19 @@ class ScreenParserTest {
     }
 
     @Test
+    fun theBoardNameIsTheRightmostOneWhenTheBoardTitleHasBrackets() {
+        // 真機（Lifeismoney）：板主訂的板標題裡也有《》，板名是右邊「看板《》」「系列《》」裡的那個
+        val lines = Fixtures.text("article-list").lines()
+        fun withTitle(top: String) = Screen.of((listOf(top) + lines.drop(1)).joinToString("\n"))
+        val list = ScreenParser.parse(withTitle("【板主:someone】   [省錢] 省錢板 熊貓《必勝客送你吃》    看板《Lifeismoney》")) as Page.ArticleList
+        assertEquals("Lifeismoney", list.board)
+        assertTrue(list.isBoard("LIFEISMONEY"))
+        val results = ScreenParser.parse(withTitle("【板主:someone】   [省錢] 省錢板 熊貓《必勝客送你吃》    系列《Lifeismoney》")) as Page.ArticleList
+        assertEquals("Lifeismoney", results.board)
+        assertTrue(results.filtered)
+    }
+
+    @Test
     fun searchResultsAreTheListWhoseTitleSaysSeries() {
         // 真機（MobileComm 搜「問題」）：標題列右邊是「系列《MobileComm》」（不是「看板《》」）、最下面一列是「系列文章」，
         // 序號是結果裡的第幾筆（這個板有 15 萬多篇，結果 67366 筆）、游標停在最後一筆（最新的）

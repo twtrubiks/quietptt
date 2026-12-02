@@ -364,11 +364,16 @@ object ScreenParser {
     private fun loginError(lines: List<String>): String? =
         lines.map { it.trim() }.lastOrNull { it.contains("密碼不對") || it.contains("無此帳號") }
 
-    /** 第一列「看板《Gossiping》」裡的板名。 */
+    /**
+     * 第一列右邊「看板《Gossiping》」（搜尋結果是「系列《》」）裡的板名。中間那格是板主訂的板標題，裡面也可能有《》
+     * （真機：Lifeismoney「[省錢] 省錢板 熊貓《必勝客送你吃》」），所以找最右邊的「看板《」「系列《」。
+     */
     private fun boardName(top: String): String {
-        val start = top.indexOf('《')
+        val tail = maxOf(top.lastIndexOf("看板《"), top.lastIndexOf("系列《"))
+        if (tail < 0) return ""
+        val start = tail + "看板".length
         val end = top.indexOf('》', start + 1)
-        return if (start >= 0 && end > start) top.substring(start + 1, end) else ""
+        return if (end > start) top.substring(start + 1, end) else ""
     }
 
     /**
