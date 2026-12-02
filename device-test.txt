@@ -1,0 +1,8 @@
+
+com.twtrubiks.quietptt.DeviceTest:.........
+
+Time: 0.752
+
+OK (9 tests)
+
+
