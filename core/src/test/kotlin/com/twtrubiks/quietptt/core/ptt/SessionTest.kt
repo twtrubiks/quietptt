@@ -51,10 +51,13 @@ class SessionTest {
     /**
      * 登入流程的假 PTT。[afterPassword] 是密碼對了之後怎麼回（預設：歡迎畫面「請按任意鍵繼續」，再按一下到主選單）。
      * [duplicateLogin] 先問重複登入；[tooManyLogins] 是其他連線已經有 3 條：答 n 就斷線（pttbbs `multi_user_check` 的 `abort_bbs`）。
+     * [unfinishedPost] 是上次在編輯器裡斷線：密碼對了先問那篇要不要留（pttbbs `restore_backup`），答 q 才往下走；
+     * 其他的答案（預設的 S）再問寫進哪個暫存檔，停在那裡。
      */
     private fun loginServer(
         duplicateLogin: Boolean = false,
         tooManyLogins: Boolean = false,
+        unfinishedPost: Boolean = false,
         afterPassword: FakePtt.() -> Unit = { show(WELCOME) },
     ): FakePtt {
         var step = "account"
@@ -73,6 +76,9 @@ class SessionTest {
                     if (duplicateLogin) {
                         show(replaceRow(passwordPrompt(account), 23, "您想刪除其他重複登入的連線嗎？[Y/n] "))
                         step = "duplicate"
+                    } else if (unfinishedPost) {
+                        show(UNFINISHED_POST)
+                        step = "unfinished"
                     } else {
                         afterPassword()
                         step = "welcome"
@@ -98,6 +104,14 @@ class SessionTest {
                         afterPassword()
                         step = "welcome"
                     }
+                }
+                step == "unfinished" && input == "q\r" -> {
+                    afterPassword()
+                    step = "welcome"
+                }
+                step == "unfinished" -> {
+                    show(replaceRow(UNFINISHED_POST, 1, "請選擇暫存檔 (0-9)[0]: "))
+                    step = "stuck"
                 }
                 step == "welcome" && input == "\r" -> {
                     show(MAIN_MENU)
@@ -152,6 +166,16 @@ class SessionTest {
         val result = session.login("someone", "wrong")
         assertTrue("$result", result is LoginResult.BadCredentials && result.message.startsWith("密碼不對或無此帳號"))
         assertEquals(listOf("someone\r", "wrong\r"), ptt.received)
+    }
+
+    @Test
+    fun anUnfinishedPostFromLastTimeIsThrownAway() = runBlocking {
+        // 上次在編輯器裡斷線：答 q 丟掉那篇，照常登入。預覽裡有「請按任意鍵繼續」也不能當成任意鍵按 Enter（那是預設的 S）
+        val ptt = loginServer(unfinishedPost = true)
+        val session = connect(ptt)
+        assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
+        assertEquals(listOf("someone\r", "$PASSWORD\r", "q\r", "\r"), ptt.received)
+        assertTrue(session.page is Page.MainMenu)
     }
 
     @Test
@@ -349,7 +373,7 @@ class SessionTest {
             val ptt = bbs(first)
             val session = connect(ptt)
             val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.showBoard("NoSuchBoard") } }.exceptionOrNull()
-            assertTrue("$e", e is UnexpectedScreenException && e.message!!.startsWith("進不了 NoSuchBoard"))
+            assertTrue("$e", e is RefusedException && e.message!!.startsWith("進不了 NoSuchBoard"))
             assertEquals(listOf("sNoSuchBoard\r" + END_END + Keys.CTRL_L), ptt.received)
         }
     }
@@ -592,7 +616,7 @@ class SessionTest {
         val session = connect(ptt)
         val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.TITLE, "太頻繁")) } }
             .exceptionOrNull()
-        assertTrue("$e", e is UnexpectedScreenException && e.message == "搜尋太頻繁，請於 20:15 後再試。")
+        assertTrue("$e", e is RefusedException && e.message == "搜尋太頻繁，請於 20:15 後再試。")
         assertEquals(listOf("/", "太頻繁\r", "\r"), ptt.received)
         assertTrue(session.page.let { it is Page.ArticleList && !it.filtered })
     }
@@ -766,6 +790,98 @@ class SessionTest {
         assertEquals(emptyList<String>(), ptt.received)
     }
 
+    /** 照表走的假 PTT：在哪個畫面（first）收到什麼鍵（second）就換成哪個畫面；表上沒有的鍵不回應。 */
+    private fun scripted(first: String, vararg steps: Pair<Pair<String, String>, String>): FakePtt {
+        var at = first
+        return FakePtt(first) { input ->
+            Thread.sleep(LAG_MS)
+            steps.firstOrNull { it.first == at to input }?.let {
+                at = it.second
+                show(at)
+            }
+        }
+    }
+
+    // ---- 不是 App 要去的畫面：投票、編輯器 ----
+
+    @Test
+    fun theVoteQuestionIsAnsweredWithItsDefault() = runBlocking {
+        // 終端停在進板時的「現在可以投票嗎？」：退格（打到一半的字不跟著送）加 Enter 就是預設的 N，再照平常的路退到我的最愛
+        val ptt = scripted(
+            VOTE_PROMPT,
+            (VOTE_PROMPT to VOTE_DEFAULT) to ARTICLE_LIST,
+            (ARTICLE_LIST to Keys.LEFT) to FAVORITES_AFTER_BOARD,
+        )
+        val session = connect(ptt)
+        val page = withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
+        assertEquals(listOf(VOTE_DEFAULT, Keys.LEFT), ptt.received)
+        assertTrue("$page", !page.allBoards && !page.inClass)
+    }
+
+    @Test
+    fun theVoteBoxIsCancelledWithoutVoting() = runBlocking {
+        // 終端停在投票箱：打 0 取消（「記得再來投喔!!」、任意鍵），不會投出去
+        val ptt = scripted(
+            VOTE_BOX,
+            (VOTE_BOX to VOTE_CANCEL) to VOTE_CANCELLED,
+            (VOTE_CANCELLED to "\r") to ARTICLE_LIST,
+            (ARTICLE_LIST to Keys.LEFT) to FAVORITES_AFTER_BOARD,
+        )
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
+        assertEquals(listOf(VOTE_CANCEL, "\r", Keys.LEFT), ptt.received)
+    }
+
+    @Test
+    fun theEditorIsNotLeftWithoutBeingAsked() = runBlocking {
+        // 終端停在編輯器：走路不自己放棄（字會不見），丟例外讓 App 問使用者
+        for (screen in listOf(EDITOR, SAVE_PROMPT)) {
+            val ptt = scripted(screen)
+            val session = connect(ptt)
+            try {
+                withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
+                fail("停在編輯器不該走得到我的最愛")
+            } catch (e: UnexpectedScreenException) {
+                assertTrue("$e", e !is RefusedException)
+            }
+            assertEquals(emptyList<String>(), ptt.received)
+        }
+    }
+
+    @Test
+    fun abandoningTheEditorPressesCtrlXThenA() = runBlocking {
+        val ptt = scripted(
+            EDITOR,
+            (EDITOR to Keys.ctrl('X')) to SAVE_PROMPT,
+            (SAVE_PROMPT to "a\r") to ARTICLE_LIST,
+            (ARTICLE_LIST to Keys.LEFT) to FAVORITES_AFTER_BOARD,
+        )
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.abandonEditor() }
+        assertEquals(listOf(Keys.ctrl('X'), "a\r"), ptt.received)
+        assertTrue(session.page is Page.ArticleList)
+        // 之後照平常的路走得到
+        withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
+        assertEquals(listOf(Keys.ctrl('X'), "a\r", Keys.LEFT), ptt.received)
+    }
+
+    @Test
+    fun abandoningFromTheSaveQuestionOnlyAnswersA() = runBlocking {
+        val ptt = scripted(SAVE_PROMPT, (SAVE_PROMPT to "a\r") to ARTICLE_LIST)
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.abandonEditor() }
+        assertEquals(listOf("a\r"), ptt.received)
+        assertTrue(session.page is Page.ArticleList)
+    }
+
+    @Test
+    fun abandoningOutsideTheEditorPressesNothing() = runBlocking {
+        val ptt = scripted(ARTICLE_LIST)
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.abandonEditor() }
+        assertEquals(emptyList<String>(), ptt.received)
+    }
+
     private companion object {
         const val PASSWORD = "secret"
         const val LAG_MS = 300L
@@ -851,6 +967,39 @@ class SessionTest {
             val lines = screen.lines()
             return replaceRow(replaceRow(screen, from, " " + lines[from].drop(1)), to, ">" + lines[to].drop(1))
         }
+
+        private val BLANK = List(24) { "" }.joinToString("\n")
+
+        /** 登入時問沒寫完的那篇（pttbbs `restore_backup`；照原始碼寫的）。第 4 列以下是那篇的預覽，裡面有別的提示的字。 */
+        val UNFINISHED_POST: String = listOf(
+            0 to "【編輯器自動復原】",
+            1 to "您有一篇文章尚未完成，(S)寫入暫存檔 (Q)算了？[S] ",
+            3 to "== 以下為未完成的文章部份內容 ==",
+            4 to "請按任意鍵繼續",
+        ).fold(BLANK) { screen, (row, text) -> replaceRow(screen, row, text) }
+
+        /** 進板時問要不要投票（pttbbs `b_notes_poll`，第 22 列；照原始碼寫的）。 */
+        val VOTE_PROMPT: String = listOf(
+            0 to "本看板正在進行以下投票：",
+            2 to "(1) 板主選舉",
+            22 to "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ",
+        ).fold(BLANK) { screen, (row, text) -> replaceRow(screen, row, text) }
+
+        /** 投票箱（pttbbs `poll_vote_one`；照原始碼寫的），與打 0 取消之後的任意鍵。 */
+        val VOTE_BOX: String = listOf(
+            0 to "【投票箱】",
+            20 to "輸入您的選擇: ",
+            22 to "你還可以投  1 票   [ 目前所在頁數  1 / 共  1 頁 (可輸入 '<' '>' 換頁) ]",
+        ).fold(BLANK) { screen, (row, text) -> replaceRow(screen, row, text) }
+        val VOTE_CANCELLED: String = listOf(20 to "輸入您的選擇: 0", 21 to "記得再來投喔!!", 23 to "請按任意鍵繼續")
+            .fold(replaceRow(VOTE_BOX, 22, "")) { screen, (row, text) -> replaceRow(screen, row, text) }
+
+        /** 投票的輸入框最多 3 個字：先退格 3 次，再 Enter（預設的 N）或 0 Enter（取消）。 */
+        val VOTE_DEFAULT = Keys.BACKSPACE.repeat(3) + "\r"
+        val VOTE_CANCEL = Keys.BACKSPACE.repeat(3) + "0\r"
+
+        val EDITOR = Fixtures.text("post-editor")
+        val SAVE_PROMPT = Fixtures.text("post-save-prompt")
 
         // 真機：代號在第 20 列，密碼提示在下一列
         fun accountTyped(account: String) = replaceRow(LOGIN, 20, ACCOUNT_PROMPT + account)

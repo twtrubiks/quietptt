@@ -65,6 +65,7 @@ sealed interface ConnectionState {
  * - 打開 App（這個 process 第一次到前景）時，[autoLogin] 開著又記得上次那組的密碼，就直接登入（[loginOnLaunch]，BePTT 的「自動登入主帳號」）
  * - 這兩種自動登入（[loginAutomatically]）一開始就在主執行緒把狀態改成連線中（[ConnectionState.Connecting.automatic]），
  *   打開 App、回到前景畫的第一格就是連線畫面，不會先閃一下登入頁
+ * - 走不到頁面時使用者按「重新連線」（[reconnect]）：斷線、馬上重登，頁面留在原地
  * - 新信不另外查：PTT 的標題列寫了「你有新信件」（[Session.newMail]）才提醒，同一批信只提醒一次（[mailAlert]）
  *
  * 這裡的函式在 `AppContainer.scope` 裡跑，那個 scope 沒有例外處理器：例外丟出去 App 就閃退，所以一律接住、變成 [ConnectionState.Offline]。
@@ -143,6 +144,22 @@ class Connection(
                 loginLocked(Attempt(account, password, remember = true, resumed = true), kickOtherLogins(), automatic = true)
             }
         }
+    }
+
+    /**
+     * 走不到頁面時的「重新連線」（[WaitingForPage]）：終端卡在 App 認不出來的畫面，斷掉這條、用記得的密碼重新登入，
+     * PTT 回到主選單，頁面留在原地、自己再走一次（跟背景斷線回來一樣，畫面是連線畫面）。
+     * 沒記密碼就只斷線、回登入頁。不在線上（正在登入、已經斷了）不做事。
+     */
+    fun reconnect() {
+        val online = _state.value as? ConnectionState.Online ?: return
+        val saved = credentials.load()
+        val password = saved?.password
+        if (saved == null || password == null || !saved.name.equals(online.account, ignoreCase = true)) {
+            disconnect("已斷線，請重新登入")
+            return
+        }
+        loginAutomatically(saved.name, password)
     }
 
     /**

@@ -397,8 +397,8 @@ private fun ClassesTab(session: Session, active: Boolean, onOpenClass: (List<Int
     val navigation = rememberNavigation(session, "classes", enabled = active) { entries = showClasses() }
     val shown = entries
     when {
-        shown == null -> WaitingForPage("正在打開分組討論區…", onTerminal, navigation.error, navigation::retry)
-        shown.isEmpty() -> WaitingForPage("", onTerminal, error = "認得是分類看板，但讀不出分類", onRetry = navigation::retry)
+        shown == null -> WaitingForPage("正在打開分組討論區…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
+        shown.isEmpty() -> WaitingForPage("", onTerminal, error = "認得是分類看板，但讀不出分類", onRetry = navigation::retry, stuck = false)
         else -> LazyColumn(Modifier.fillMaxSize().testTag("classes_list")) {
             navigation.error?.let { error -> item(key = "error") { RefreshFailed(error, onRetry = navigation::retry) } }
             items(shown.filterNot { it.isHot }, key = { it.index }) { entry ->
@@ -423,8 +423,8 @@ private fun MailTab(session: Session, active: Boolean, onOpenMail: (MailSummary)
     val shown = mails
     Box(Modifier.fillMaxSize()) {
         when {
-            shown == null -> WaitingForPage("正在打開信箱…", onTerminal, navigation.error, navigation::retry)
-            shown.isEmpty() -> WaitingForPage("", onTerminal, error = "您沒有來信", onRetry = navigation::retry)
+            shown == null -> WaitingForPage("正在打開信箱…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
+            shown.isEmpty() -> WaitingForPage("", onTerminal, error = "您沒有來信", onRetry = navigation::retry, stuck = false)
             // 最下面留空：最後一封不被「寫信」鈕蓋住
             else -> LazyColumn(Modifier.fillMaxSize().testTag("mail_list"), contentPadding = PaddingValues(bottom = 88.dp)) {
                 navigation.error?.let { error -> item(key = "error") { RefreshFailed(error, onRetry = navigation::retry) } }
@@ -467,8 +467,8 @@ fun BoardList(
     actions: ((Board) -> List<MenuItem>)? = null,
 ) {
     when {
-        boards == null -> WaitingForPage(loadingText, onTerminal, navigation.error, navigation::retry)
-        boards.isEmpty() -> WaitingForPage("", onTerminal, error = emptyText, onRetry = navigation::retry)
+        boards == null -> WaitingForPage(loadingText, onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
+        boards.isEmpty() -> WaitingForPage("", onTerminal, error = emptyText, onRetry = navigation::retry, stuck = false)
         else -> LazyColumn(Modifier.fillMaxSize().testTag(listTag)) {
             navigation.error?.let { error -> item(key = "error") { RefreshFailed(error, onRetry = navigation::retry) } }
             items(boards, key = { it.index }) { board ->

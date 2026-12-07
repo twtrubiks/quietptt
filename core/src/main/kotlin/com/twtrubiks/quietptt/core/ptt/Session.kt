@@ -46,7 +46,13 @@ sealed interface LoginResult {
 class SessionClosedException(cause: Throwable? = null) : IOException("連線已經中斷", cause)
 
 /** 等不到預期的畫面：逾時、畫面認不出來、按了沒反應。[screen] 是當時的畫面，給終端畫面或錯誤訊息用。 */
-class UnexpectedScreenException(message: String, val screen: Screen) : Exception(message)
+open class UnexpectedScreenException(message: String, val screen: Screen) : Exception(message)
+
+/**
+ * PTT 明白說了不行或沒有（進不了看板、不能發文、找不到符合條件的文章、信箱是空的、文章被刪了）：訊息已經按掉，終端停在認得的畫面，
+ * **不是卡住**。App 只顯示原因，不給「重新連線」「放棄編輯」（那是給走不到用的）；重試、重新連線都不會變。
+ */
+class RefusedException(message: String, screen: Screen) : UnexpectedScreenException(message, screen)
 
 /**
  * 發文已經答了「s」存檔之後才出錯（認不出後面的畫面、連線斷了…）：文章**可能已經發出去了**。
@@ -286,7 +292,7 @@ class Session(
     private suspend fun nextScreen(from: Screen): Screen = _screens.first { it !== from }
 
     /**
-     * 登入：輸入代號、密碼，然後把中間會跳出來的問題都答掉（重複登入照 [kickOthers]、錯誤嘗試紀錄刪掉、任意鍵），直到主選單。
+     * 登入：輸入代號、密碼，然後把中間會跳出來的問題都答掉（重複登入照 [kickOthers]、錯誤嘗試紀錄刪掉、沒寫完的文章丟掉、任意鍵），直到主選單。
      * 重複登入（「您想刪除其他重複登入的連線嗎」）：[kickOthers] 答 y、不然答 n。答 n 之後 PTT 把連線關掉是 [LoginResult.TooManyLogins]。
      * 不會丟例外：等太久、連線被關掉、畫面不對都回 [LoginResult.Failed] 並附上畫面。
      */
@@ -331,6 +337,9 @@ class Session(
                         duplicateAnswered = true
                     }
                     is Page.DeleteFailedLoginsPrompt -> send("y" + Keys.ENTER)
+                    // 上次在編輯器裡斷線留下的備份（pttbbs `restore_backup`）：答 q 丟掉。預設的 S 會再問寫進哪個暫存檔、
+                    // 暫存檔有東西又不覆蓋的話會一直問同一題，登不進去
+                    is Page.UnfinishedPostPrompt -> send("q" + Keys.ENTER)
                     is Page.PressAnyKey -> send(Keys.ENTER)
                     else -> {
                         // 認不出來的畫面（歡迎畫面、公告、「正在更新…」）：多等一下，還停在這裡才按 Enter 看會不會往下走。
@@ -537,7 +546,7 @@ class Session(
      * PTT 讀過就把「+」拿掉（變已讀）。
      */
     suspend fun wholeMail(index: Int): ArticleText = navigate {
-        var list = goToMailList() ?: throw UnexpectedScreenException("信箱是空的", _screens.value)
+        var list = goToMailList() ?: throw RefusedException("信箱是空的", _screens.value)
         if (list.cursor != index) {
             list = press(index.toString() + Keys.ENTER, list) { it is Page.MailList && it.cursor == index } as Page.MailList
         }
@@ -599,7 +608,7 @@ class Session(
      * 系統信、匿名信 PTT 說「無法回信。」；`y` 沒反應（沒有權限）也丟例外。
      */
     suspend fun replyMail(index: Int, original: MailSummary?, reply: MailReply): Unit = navigate {
-        var list = goToMailList() ?: throw UnexpectedScreenException("信箱是空的", _screens.value)
+        var list = goToMailList() ?: throw RefusedException("信箱是空的", _screens.value)
         if (list.cursor != index) {
             list = press(index.toString() + Keys.ENTER, list) { it is Page.MailList && it.cursor == index } as Page.MailList
         }
@@ -756,7 +765,7 @@ class Session(
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
                 is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
-                else -> throw UnexpectedScreenException("認不出現在的畫面，走不到私人信件區", p.screen)
+                else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，走不到私人信件區", p.screen)
             }
         }
         throw UnexpectedScreenException("按了 $MAX_STEPS 次還沒到私人信件區", page.screen)
@@ -774,7 +783,7 @@ class Session(
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
                 is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
-                else -> throw UnexpectedScreenException("認不出現在的畫面，走不到分類看板", p.screen)
+                else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，走不到分類看板", p.screen)
             }
         }
         throw UnexpectedScreenException("按了 $MAX_STEPS 次還沒到分類看板", page.screen)
@@ -803,7 +812,7 @@ class Session(
                 is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
                 is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
-                else -> throw UnexpectedScreenException("認不出現在的畫面，走不到信箱", p.screen)
+                else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，走不到信箱", p.screen)
             }
         }
         throw UnexpectedScreenException("按了 $MAX_STEPS 次還沒到信箱", page.screen)
@@ -913,7 +922,7 @@ class Session(
     suspend fun articleInfo(board: String, article: ArticleRef, search: ArticleSearch? = null): ArticleInfo = navigate {
         var now = awaitQuiet()
         if (now is Page.ArticleView) now = press(Keys.LEFT, now) { it is Page.ArticleList }
-        val list = goToList(board, search, from = now) ?: throw UnexpectedScreenException(NO_RESULTS, _screens.value)
+        val list = goToList(board, search, from = now) ?: throw RefusedException(NO_RESULTS, _screens.value)
         val move = when (article) {
             is ArticleRef.Numbered -> if (list.cursor != article.index) article.index.toString() + Keys.ENTER else ""
             is ArticleRef.Pinned -> Keys.END + Keys.UP.repeat(article.fromBottom)
@@ -979,7 +988,7 @@ class Session(
         val now = awaitQuiet()
         if (now is Page.ArticleView) return now
         // 剛剛等過畫面安靜了，進板不用再等一次（省 QUIET_MS）
-        val list = goToList(board, search, from = now) ?: throw UnexpectedScreenException(NO_RESULTS, _screens.value)
+        val list = goToList(board, search, from = now) ?: throw RefusedException(NO_RESULTS, _screens.value)
         val keys = when (article) {
             is ArticleRef.Numbered -> (if (list.cursor != article.index) article.index.toString() + Keys.ENTER else "") + Keys.ENTER
             is ArticleRef.Pinned -> Keys.END + Keys.UP.repeat(article.fromBottom) + Keys.ENTER
@@ -1007,7 +1016,7 @@ class Session(
         fun Page.isListOf(predicate: (List<ArticleSummary>) -> Boolean) =
             this is Page.ArticleList && isBoard(board) && filtered == (search != null) && predicate(articles)
 
-        var list = goToList(board, search) ?: throw UnexpectedScreenException(NO_RESULTS, _screens.value)
+        var list = goToList(board, search) ?: throw RefusedException(NO_RESULTS, _screens.value)
         // 終端現在那頁有 before - 1 那篇才直接用；沒有就跳過去，就算那頁的序號都比 before 小
         // （搜尋結果按左鍵退出來停在很久以前的頁：直接收下來，跟列出來的中間會缺一段）
         val target = before - 1
@@ -1086,7 +1095,7 @@ class Session(
         if (row == null || (original != null && (!row.author.equals(original.author, ignoreCase = true) || row.title != original.title))) {
             throw UnexpectedScreenException("看板變了：第 $index 篇不是要回的那篇，回看板重新整理再回", list.screen)
         }
-        if (row.deleted) throw UnexpectedScreenException("這篇文章已經被刪了", list.screen)
+        if (row.deleted) throw RefusedException("這篇文章已經被刪了", list.screen)
         val back: (Page) -> Boolean = { it is Page.ArticleList }
         var page = pressOrNothing("y", list) { it is Page.ReplyPrompt || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：你在這個板不能發文（或這篇不能回）", list.screen)
@@ -1592,7 +1601,7 @@ class Session(
      */
     private suspend fun cursorOn(board: String, index: Int, search: ArticleSearch? = null): Page.ArticleList {
         (awaitQuiet() as? Page.ArticleView)?.let { press(Keys.LEFT, it) { p -> p is Page.ArticleList } }
-        val list = goToList(board, search) ?: throw UnexpectedScreenException(NO_RESULTS, _screens.value)
+        val list = goToList(board, search) ?: throw RefusedException(NO_RESULTS, _screens.value)
         if (list.cursor == index) return list
         return press(index.toString() + Keys.ENTER, list) { it is Page.ArticleList && it.cursor == index } as Page.ArticleList
     }
@@ -1637,7 +1646,7 @@ class Session(
     private suspend fun failWith(page: Page.PressAnyKey, fallback: String): Nothing {
         val message = anyKeyMessage(page.screen)
         press(Keys.ENTER, page) { it !is Page.PressAnyKey }
-        throw UnexpectedScreenException(message.ifEmpty { fallback }, page.screen)
+        throw RefusedException(message.ifEmpty { fallback }, page.screen)
     }
 
     /** 走到 [board] 的整個列表按 Ctrl-P，回傳發文的表單；PTT 不給發（任意鍵的訊息）就按掉、把原因丟出來。 */
@@ -1686,8 +1695,8 @@ class Session(
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
                 // 分組討論區、信箱：左鍵一層一層退回主選單
                 is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
-                // 認不出來的畫面不知道按了會怎樣：交給使用者在終端畫面處理
-                else -> throw UnexpectedScreenException("認不出現在的畫面，走不到我的最愛", p.screen)
+                // 投票的畫面知道怎麼退（[leaveStray]）；其他認不出來的畫面不知道按了會怎樣：交給使用者在終端畫面處理
+                else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，走不到我的最愛", p.screen)
             }
         }
         throw UnexpectedScreenException("按了 $MAX_STEPS 次還沒到我的最愛", page.screen)
@@ -1722,7 +1731,9 @@ class Session(
             val message = anyKeyMessage(result.screen)
             press(Keys.ENTER, result) { it is Page.ArticleList && it.isBoard(board) && !it.filtered }
             if (message.contains(NO_RESULTS)) return null
-            throw UnexpectedScreenException(message.ifEmpty { "搜尋的畫面跟預期的不一樣" }, result.screen)
+            // PTT 說了原因（「搜尋太頻繁…」）是拒絕；沒有訊息的任意鍵是認不出來的畫面
+            if (message.isNotEmpty()) throw RefusedException(message, result.screen)
+            throw UnexpectedScreenException("搜尋的畫面跟預期的不一樣", result.screen)
         }
         currentSearch = search
         return result as Page.ArticleList
@@ -1774,7 +1785,7 @@ class Session(
                 }
                 // 信箱、休閒聊天區：左鍵退回主選單，下一輪用主選單的 s
                 is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
-                else -> throw UnexpectedScreenException("認不出現在的畫面，進不了 $name", p.screen)
+                else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，進不了 $name", p.screen)
             }
         }
         throw UnexpectedScreenException("按了 $MAX_STEPS 次還沒進到 $name", page.screen)
@@ -1798,7 +1809,7 @@ class Session(
 
     /** 送過進板的鍵又回到原地（主選單、原來的看板、看板列表）：PTT 不說原因（[message] 是途中看到的訊息，沒有就是空的），丟出來。 */
     private fun cannotEnter(name: String, message: String, page: Page): Nothing =
-        throw UnexpectedScreenException("進不了 $name：" + message.ifEmpty { "找不到這個看板，或沒有權限進去" }, page.screen)
+        throw RefusedException("進不了 $name：" + message.ifEmpty { "找不到這個看板，或沒有權限進去" }, page.screen)
 
     /**
      * 「按任意鍵繼續」畫面上的訊息：最下面一列「 ◆ 訊息 [按任意鍵繼續]」（pttbbs `vshowmsg`，真機確認）就是那句；
@@ -2267,6 +2278,35 @@ class Session(
     private fun isSignatureList(page: Page): Boolean =
         page.screen.lines.first().let { it.startsWith("簽名檔 (E)編輯") && it.trimEnd().endsWith("[Q]") }
 
+    /**
+     * 不是 App 要去的、但知道怎麼不動任何東西就退出來的畫面（各個「走到某一頁」認不出畫面時先問這裡）：退出來、回傳之後的畫面；不是這種回 null。
+     * - 進板時問要不要投票、選哪一個投票（[Page.VotePrompt]，pttbbs `b_notes_poll`、`poll_choose`）：Enter 就是預設的 N（晚點再說／離開）
+     * - 投票箱（[Page.VoteBox]，`poll_vote_one`）：打 0 取消（「記得再來投喔!!」、任意鍵），選了一半的也不會投出去
+     * 輸入框最多 3 個字：先送 [VOTE_INPUT] 個退格，在終端畫面打到一半的字不會跟著送出去。
+     * 進板的鍵是一次送出去的（[enterBoard]），後面的 End 被這個輸入框吃掉，所以退出來之後列表停在 PTT 記得的位置（要最新那頁時 [goToNewest] 會走過去）。
+     */
+    private suspend fun leaveStray(page: Page): Page? = when (page) {
+        is Page.VotePrompt ->
+            press(Keys.BACKSPACE.repeat(VOTE_INPUT) + Keys.ENTER, page) { it !is Page.VotePrompt && it !is Page.Unknown }
+        is Page.VoteBox ->
+            press(Keys.BACKSPACE.repeat(VOTE_INPUT) + "0" + Keys.ENTER, page) { it !is Page.VoteBox && it !is Page.Unknown }
+        else -> null
+    }
+
+    /**
+     * 終端停在編輯器（或 Ctrl-X 之後的「確定要儲存檔案嗎？」）時放棄它：Ctrl-X、a（「文章 沒有 存入」），等畫面離開編輯器。
+     * App 走不到要去的頁面、使用者按了「放棄編輯」才叫（編輯器裡的字會不見，App 不自己決定）。不在編輯器就什麼都不做。
+     * 之後停在哪（列表、信箱、任意鍵的訊息）由下一次走路自己處理。
+     */
+    suspend fun abandonEditor(): Unit = navigate {
+        val prompt = when (val page = awaitQuiet()) {
+            is Page.Editor -> press(Keys.ctrl('X'), page) { it is Page.SavePrompt }
+            is Page.SavePrompt -> page
+            else -> return@navigate
+        }
+        press("a" + Keys.ENTER, prompt) { it !is Page.SavePrompt && it !is Page.Editor && it !is Page.Unknown }
+    }
+
     /** 走到主選單：看板、文章、我的最愛、分類、信箱、休閒聊天區、個人設定區按左鍵一層一層退出來。 */
     private suspend fun goToMainMenu(): Page.MainMenu {
         var page = awaitQuiet()
@@ -2279,7 +2319,7 @@ class Session(
                 is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
                 is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
-                else -> throw UnexpectedScreenException("認不出現在的畫面，走不到主選單", p.screen)
+                else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，走不到主選單", p.screen)
             }
         }
         throw UnexpectedScreenException("按了 ${MAX_STEPS + 2} 次還沒到主選單", page.screen)
@@ -2311,6 +2351,9 @@ class Session(
 
         /** 走到某一頁最多按幾次鍵（每次都要看到畫面變了、認得出來）。 */
         const val MAX_STEPS = 6
+
+        /** 投票的輸入框最多幾個字（pttbbs `poll_choose` 的 `ans[4]`、`poll_vote_one` 的 `vote[4]`）。 */
+        private const val VOTE_INPUT = 3
 
         /**
          * 看板列表最多疊幾層（主選單 →【分類看板】→ 分類 → 子分類…）：從看板列表退回主選單一律送這麼多個左鍵，

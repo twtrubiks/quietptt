@@ -134,7 +134,7 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
         }
         when {
             options == null || navigation.error != null ->
-                WaitingForPage("正在讀 $board 的發文分類…", onTerminal, navigation.error, navigation::retry)
+                WaitingForPage("正在讀 $board 的發文分類…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
             sending.active -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,

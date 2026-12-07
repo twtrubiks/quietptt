@@ -49,7 +49,7 @@ fun MailScreen(session: Session, index: Int, preview: MailSummary?, onReply: () 
         if (current == null || navigation.error != null) {
             Column(Modifier.fillMaxSize()) {
                 if (previewHeader != null) ArticleTextScale { HeaderCard(previewHeader, boardLabel = "收件人") }
-                Box(Modifier.weight(1f)) { WaitingForPage("正在讀信…", onTerminal, navigation.error, navigation::retry) }
+                Box(Modifier.weight(1f)) { WaitingForPage("正在讀信…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck) }
             }
         } else {
             val header = remember(current) { current.header ?: previewHeader }

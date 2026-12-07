@@ -479,7 +479,7 @@ fun ArticleScreen(
                 if (preview != null) ArticleTextScale {
                     HeaderCard(ArticleHeader(author = preview.author, board = board, title = preview.title, time = preview.date))
                 }
-                Box(Modifier.weight(1f)) { WaitingForPage("正在打開文章…", onTerminal, navigation.error, navigation::retry) }
+                Box(Modifier.weight(1f)) { WaitingForPage("正在打開文章…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck) }
             }
         } else {
             // 只在文章變了（讀了一頁）才重切。key 用行號（[ArticleRow.key]）：前面補進缺的行時，畫面上的那則不會跟著跳

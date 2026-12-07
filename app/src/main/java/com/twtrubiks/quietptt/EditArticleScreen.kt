@@ -106,7 +106,7 @@ fun EditArticleScreen(session: Session, board: String, index: Int, search: Artic
         }
         val text = body
         when {
-            text == null || navigation.error != null -> WaitingForPage("正在讀整篇文章…", onTerminal, navigation.error, navigation::retry)
+            text == null || navigation.error != null -> WaitingForPage("正在讀整篇文章…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
             saving.active -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,

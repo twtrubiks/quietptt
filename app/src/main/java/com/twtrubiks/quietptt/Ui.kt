@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -32,6 +33,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,15 +44,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.twtrubiks.quietptt.core.ptt.Page
+import com.twtrubiks.quietptt.core.ptt.RefusedException
+import com.twtrubiks.quietptt.core.ptt.ScreenParser
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.UnexpectedScreenException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -105,12 +115,17 @@ fun TerminalButton(onClick: () -> Unit) {
     TextIconButton("終端", onClick = onClick, modifier = Modifier.testTag("terminal_button"), icon = AppIcons.Terminal)
 }
 
-/** 一頁要 Session 走到的畫面：[error] 是走不到的原因（null 表示還在走或走到了），[done] 是走到了，[retry] 再走一次。 */
+/**
+ * 一頁要 Session 走到的畫面：[error] 是走不到的原因（null 表示還在走或走到了），[done] 是走到了，[retry] 再走一次。
+ * [stuck]：[error] 是真的走不到（畫面認不出來、等太久），不是 PTT 明白拒絕（[RefusedException]：沒有權限、不能發文…）。
+ */
 @Stable
 class Navigation {
     var error by mutableStateOf<String?>(null)
         internal set
     var done by mutableStateOf(false)
+        internal set
+    var stuck by mutableStateOf(true)
         internal set
     internal var attempt by mutableIntStateOf(0)
 
@@ -135,11 +150,16 @@ fun rememberNavigation(session: Session, key: Any?, enabled: Boolean = true, go:
         // 停用過又啟用（首頁滑走又滑回來）：重新走一次，上一次的結果不算
         navigation.error = null
         navigation.done = false
+        navigation.stuck = true
         try {
             session.go()
             navigation.done = true
         } catch (e: CancellationException) {
             throw e
+        } catch (e: RefusedException) {
+            // PTT 說了原因、終端停在認得的畫面：只顯示原因，不附畫面第一列，也不給「重新連線」
+            navigation.stuck = false
+            navigation.error = e.message
         } catch (e: UnexpectedScreenException) {
             // 附上畫面第一列（標題列）：截圖就看得出卡在哪一頁、ScreenParser 該認什麼字
             navigation.error = "${e.message}\n畫面第一列：${e.screen.lines.first().trim().ifEmpty { "（空白）" }}"
@@ -153,9 +173,10 @@ fun rememberNavigation(session: Session, key: Any?, enabled: Boolean = true, go:
 /**
  * 畫面辨識還沒認出預期的頁面時顯示：轉圈加一句話，可以「切到終端畫面」自己看發生什麼事。
  * 走不到的時候（[error]）不轉圈，顯示原因與「重試」。每一頁都用這個當退路，App 不會卡在空白。
+ * [stuck]：[error] 是走不到（不是「您沒有來信」這種空的列表、也不是 PTT 明白拒絕——[Navigation.stuck]），多給 [StuckActions]（「放棄編輯」「重新連線」）。
  */
 @Composable
-fun WaitingForPage(message: String, onTerminal: () -> Unit, error: String? = null, onRetry: (() -> Unit)? = null) {
+fun WaitingForPage(message: String, onTerminal: () -> Unit, error: String? = null, onRetry: (() -> Unit)? = null, stuck: Boolean = true) {
     Column(
         Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -173,6 +194,65 @@ fun WaitingForPage(message: String, onTerminal: () -> Unit, error: String? = nul
             if (error != null && onRetry != null) TextButton(onClick = onRetry) { Text("重試") }
             TextButton(onClick = onTerminal) { Text("切到終端畫面") }
         }
+        if (error != null && onRetry != null && stuck) StuckActions(onRetry)
+    }
+}
+
+/**
+ * 走不到頁面時多給的兩條路（終端停在 App 認不出來的畫面——多半是在終端畫面按到的——或等太久）：
+ * - 「放棄編輯」：終端停在編輯器（或它的「確定要儲存檔案嗎？」）才有。先問一次（編輯器裡的字會不見），再 [Session.abandonEditor]、重試
+ * - 「重新連線」：斷線再登入（[Connection.reconnect]），PTT 回到主選單、這一頁自己再走一次；什麼畫面都救得回來
+ */
+@Composable
+private fun StuckActions(onRetry: () -> Unit) {
+    val context = LocalContext.current
+    val connection = context.container.connection
+    val state by connection.state.collectAsState()
+    val session = (state as? ConnectionState.Online)?.session ?: return
+    // 終端是不是停在編輯器：跟著畫面更新（在終端畫面自己離開編輯器再回來，「放棄編輯」就不見）。解析在背景，不在主執行緒
+    val inEditor by remember(session) {
+        session.screens
+            .map { screen -> ScreenParser.parse(screen).let { it is Page.Editor || it is Page.SavePrompt } }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+    }.collectAsState(false)
+    var confirming by remember { mutableStateOf(false) }
+    val abandoning = remember(session) { Action() }
+    LaunchedEffect(abandoning.error) { abandoning.error?.let { context.toast("放棄編輯失敗：$it") } }
+    Row {
+        if (inEditor) {
+            TextButton(onClick = { confirming = true }, enabled = !abandoning.active, modifier = Modifier.testTag("abandon_editor_button")) {
+                Text("放棄編輯")
+            }
+        }
+        TextButton(onClick = connection::reconnect, modifier = Modifier.testTag("reconnect_button")) { Text("重新連線") }
+    }
+    Text(
+        if (inEditor) "PTT 停在編輯器裡。「放棄編輯」不存檔離開；「重新連線」會斷線再登入，回到這一頁。兩個都會讓編輯器裡的字不見。"
+        else "走不到這一頁。「重新連線」會斷線再登入，回到這一頁。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("放棄編輯？") },
+            text = { Text("PTT 的編輯器裡正在寫的內容不會存下來。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirming = false
+                        abandoning.launch(context.container) {
+                            session.abandonEditor()
+                            onRetry()
+                        }
+                    },
+                    modifier = Modifier.testTag("abandon_editor_confirm"),
+                ) { Text("放棄") }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
+        )
     }
 }
 

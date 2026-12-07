@@ -206,11 +206,15 @@ object ScreenParser {
      */
     private fun prompt(screen: Screen): Page? {
         val lines = screen.lines
+        // 登入時沒寫完的文章（pttbbs `restore_backup`）：第 0 列「【編輯器自動復原】」、第 1 列開頭「您有一篇文章尚未完成」。
+        // 先認：第 4 列以下是那篇文章的預覽，裡面寫了什麼字都有可能（「按任意鍵繼續」「請輸入代號」），照最下面的提示取會認錯
+        if (lines[0].contains("編輯器自動復原") && Prompt.UNFINISHED_POST.matches(lines[1])) return Page.UnfinishedPostPrompt(screen)
         var found: Prompt? = null
         var foundRow = -1
         for (prompt in Prompt.entries) {
-            val row = lines.indexOfLast { line -> prompt.words.any { line.contains(it) } }
-            // 只會畫在最下面兩列的提示，出現在上面（文章標題裡）不算
+            val row = lines.indexOfLast(prompt::matches)
+            // 只會畫在最下面兩列的提示，出現在上面（文章標題裡）不算。
+            // 文章列表、信箱的第 22 列還是一列文章／信：那一列的標題也擋不掉，要擋的提示另外加 [Prompt.lineStart]
             if (prompt.bottomOnly && row < lines.size - 2) continue
             if (row > foundRow) {
                 found = prompt
@@ -223,6 +227,10 @@ object ScreenParser {
             Prompt.PASSWORD -> Page.PasswordPrompt(screen)
             Prompt.DUPLICATE_LOGIN -> Page.DuplicateLoginPrompt(screen)
             Prompt.DELETE_FAILED_LOGINS -> Page.DeleteFailedLoginsPrompt(screen)
+            Prompt.UNFINISHED_POST -> Page.UnfinishedPostPrompt(screen)
+            Prompt.VOTE -> Page.VotePrompt(screen)
+            // 第 0 列是「【投票箱】」才算（`vs_hdr("投票箱")`）：「輸入您的選擇」在別的畫面的內文裡也可能出現
+            Prompt.VOTE_BOX -> if (lines.first().contains("投票箱")) Page.VoteBox(screen) else null
             Prompt.PUSH -> Page.PushPrompt(screen)
             Prompt.SAVE -> Page.SavePrompt(screen)
             Prompt.SIGNATURE -> Page.SignaturePrompt(screen)
@@ -237,12 +245,26 @@ object ScreenParser {
         }
     }
 
-    /** 每一種提示認的字。密碼打錯的訊息也算登入頁：錯誤訊息在密碼那列下面，就是又回到要你輸入代號了。 */
-    private enum class Prompt(val bottomOnly: Boolean, vararg val words: String) {
+    /**
+     * 每一種提示認的字。密碼打錯的訊息也算登入頁：錯誤訊息在密碼那列下面，就是又回到要你輸入代號了。
+     * [lineStart]：pttbbs 從第 0 欄畫的提示（`getdata(row, 0, …)`），要在一列的**開頭**（前面的空白不算）。
+     * 列表（文章、信、看板）每一列的開頭是游標與序號，標題裡寫了同樣的字也不會認錯。
+     * 認錯的代價大的（[Session] 認出來會自己按鍵）才加：例如列表最後一列的文章標題是「現在可以投票嗎？」，認成投票的提示就會按 Enter 打開那篇。
+     */
+    private enum class Prompt(val bottomOnly: Boolean, vararg val words: String, val lineStart: Boolean = false) {
         LOGIN(false, "請輸入代號", "密碼不對", "無此帳號"),
         PASSWORD(false, "請輸入您的密碼"),
         DUPLICATE_LOGIN(false, "您想刪除其他重複登入的連線嗎"),
         DELETE_FAILED_LOGINS(false, "您要刪除以上錯誤嘗試的記錄嗎"),
+        // 登入時（pttbbs `restore_backup`，第 1 列第 0 欄）：「您有一篇文章尚未完成，(S)寫入暫存檔 (Q)算了？[S] 」；照原始碼寫的。
+        // 要在一列的開頭：文章、信的標題也可能是這幾個字
+        UNFINISHED_POST(false, "您有一篇文章尚未完成", lineStart = true),
+        // 進板時、列表按投票鍵（pttbbs `b_notes_poll`、`poll_choose`，第 22 列第 0 欄）：「現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : 」
+        // 「請輸入要投的項目，(s)不要再問，或是 [N]離開。」；照原始碼寫的。
+        // 要在一列的開頭：文章列表的第 22 列是一篇文章（最新那頁通常是最後一篇置底文），標題裡有這幾個字的話不算
+        VOTE(true, "現在可以投票嗎", "請輸入要投的項目", lineStart = true),
+        // 投票箱（pttbbs `poll_vote_one`，第 20 列）：「輸入您的選擇: 」；照原始碼寫的
+        VOTE_BOX(false, "輸入您的選擇:"),
         PUSH(false, "您覺得這篇文章"),
         // 發文存檔（pttbbs `edit.c`）：Ctrl-X 之後、簽名檔、匿名板的名稱與確認
         SAVE(false, "確定要儲存檔案嗎"),
@@ -265,7 +287,11 @@ object ScreenParser {
         // 我的最愛按 `M`（`imovefav`）：第 22 列「請輸入新次序:」
         MOVE_FAVORITE(true, "請輸入新次序"),
         // 「請按任意鍵繼續」是整列置中的那種；「找不到符合條件的文章。 [按任意鍵繼續]」這種訊息（`vshowmsg`）右邊是「[按任意鍵繼續]」
-        ANY_KEY(false, "按任意鍵繼續"),
+        ANY_KEY(false, "按任意鍵繼續");
+
+        /** [line] 上有這個提示（[lineStart] 的要在開頭）。 */
+        fun matches(line: String): Boolean =
+            words.any { if (lineStart) line.trimStart().startsWith(it) else line.contains(it) }
     }
 
     /**

@@ -345,7 +345,12 @@ fun QuietPttApp() {
                                 stackOwner = owner
                                 // 登入好了（新的連線）才清：按了「切換帳號」那一下，state 可能晚一格才變成 Offline
                                 switching = false
-                                if (!keepStack) stack = listOf(Route.Favorites)
+                                if (!keepStack) {
+                                    // 拿掉的頁面記的狀態一起清掉（跟 [pop] 一樣）：不然之後再進同一頁會拿回上一條連線的狀態，
+                                    // 例如終端畫面按過「開始操作」，換了連線再進來就不是唯讀
+                                    stack.drop(1).forEach { holder.removeState(it.key) }
+                                    stack = listOf(Route.Favorites)
+                                }
                             }
                         }
                         val page by remember(session) { session.screens.map(ScreenParser::parse).flowOn(Dispatchers.Default) }

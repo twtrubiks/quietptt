@@ -409,6 +409,7 @@ fun BoardScreen(
                     onTerminal,
                     navigation.error,
                     navigation::retry,
+                    stuck = navigation.stuck,
                 )
             }
         }

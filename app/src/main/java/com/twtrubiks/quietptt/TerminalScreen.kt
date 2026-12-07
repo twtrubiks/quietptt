@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -47,6 +48,8 @@ import kotlinx.coroutines.launch
 
 /**
  * 終端畫面：原始的 24x80 加軟鍵與打字框。畫面辨識認不出來的時候（公告、驗證問題、改版、App 不替使用者答的 y/n）靠這一頁走出去。
+ * - 進來是唯讀的（只看畫面、可以複製），下面只有一句說明與「開始操作」；按了才有軟鍵與打字框。
+ *   不小心點進來不會送出任何鍵：在這裡按的鍵直接送到 PTT，停在 App 認不出來的畫面的話其他頁會走不回去
  * - 兩排軟鍵（橫向可捲）：方向、Enter、Esc、退格、翻頁；Ctrl（亮著時下一個字母變成 Ctrl 鍵）、常用的 ^C ^X ^Z ^L、y n q
  * - 打字框：系統鍵盤打英數、符號、中文（送出時轉 Big5-UAO，轉不了的字送「?」）。鍵盤的送出鍵與「送出↵」連 Enter 一起送，「送出」只送字
  * - 上下也能捲：游標那一列（PTT 等你打字的地方）換了、或鍵盤叫出來畫面變矮，就捲到看得到游標
@@ -61,6 +64,8 @@ fun TerminalScreen(session: Session, onBack: () -> Unit) {
     var copied by remember { mutableStateOf(false) }
     var ctrl by rememberSaveable { mutableStateOf(false) }
     var typed by rememberSaveable { mutableStateOf("") }
+    // 唯讀：按了「開始操作」才出軟鍵與打字框（離開這一頁再進來又是唯讀）
+    var unlocked by rememberSaveable { mutableStateOf(false) }
     fun send(keys: String) {
         scope.launch { runCatching { session.send(keys) } }
     }
@@ -86,60 +91,75 @@ fun TerminalScreen(session: Session, onBack: () -> Unit) {
             ) { Text(if (copied) "已複製" else "複製") }
         }
         TerminalViewport(screen, Modifier.weight(1f).fillMaxWidth())
-        KeyRow {
-            SoftKey("←") { send(Keys.LEFT) }
-            SoftKey("→") { send(Keys.RIGHT) }
-            SoftKey("↑") { send(Keys.UP) }
-            SoftKey("↓") { send(Keys.DOWN) }
-            SoftKey("Enter") { send(Keys.ENTER) }
-            SoftKey("Esc") { send(Keys.ESC) }
-            SoftKey("Space") { send(" ") }
-            SoftKey("⌫") { send(Keys.BACKSPACE) }
-            SoftKey("Tab") { send(Keys.TAB) }
-            SoftKey("Home") { send(Keys.HOME) }
-            SoftKey("End") { send(Keys.END) }
-            SoftKey("PgUp") { send(Keys.PAGE_UP) }
-            SoftKey("PgDn") { send(Keys.PAGE_DOWN) }
-        }
-        KeyRow {
-            FilterChip(
-                selected = ctrl,
-                onClick = { ctrl = !ctrl },
-                label = { Text("Ctrl") },
-                modifier = Modifier.padding(horizontal = 2.dp).testTag("ctrl_key"),
-            )
-            // 取消、編輯器的存檔選單、快速切換、整頁重畫
-            SoftKey("^C") { send(Keys.ctrl('C')) }
-            SoftKey("^X") { send(Keys.ctrl('X')) }
-            SoftKey("^Z") { send(Keys.ctrl('Z')) }
-            SoftKey("^L") { send(Keys.CTRL_L) }
-            // 不用叫鍵盤就能答的
-            SoftKey("y") { type("y") }
-            SoftKey("n") { type("n") }
-            SoftKey("q") { type("q") }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = typed,
-                onValueChange = { typed = it },
-                singleLine = true,
-                placeholder = { Text(if (ctrl) "Ctrl ＋ 字母" else "英數、符號、中文") },
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendTyped(enter = true) }),
-                modifier = Modifier.weight(1f).testTag("terminal_input"),
-            )
-            TextButton(
-                onClick = { sendTyped(enter = false) },
-                enabled = typed.isNotEmpty(),
-                modifier = Modifier.testTag("terminal_send"),
-            ) { Text("送出") }
-            Button(
-                onClick = { sendTyped(enter = true) },
-                modifier = Modifier.testTag("terminal_send_enter"),
-            ) { Text("送出↵") }
+        if (!unlocked) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "只看不送鍵。在這裡按的鍵會直接送到 PTT。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).testTag("terminal_locked"),
+                )
+                Button(onClick = { unlocked = true }, modifier = Modifier.testTag("terminal_unlock")) { Text("開始操作") }
+            }
+        } else {
+            KeyRow {
+                SoftKey("←") { send(Keys.LEFT) }
+                SoftKey("→") { send(Keys.RIGHT) }
+                SoftKey("↑") { send(Keys.UP) }
+                SoftKey("↓") { send(Keys.DOWN) }
+                SoftKey("Enter") { send(Keys.ENTER) }
+                SoftKey("Esc") { send(Keys.ESC) }
+                SoftKey("Space") { send(" ") }
+                SoftKey("⌫") { send(Keys.BACKSPACE) }
+                SoftKey("Tab") { send(Keys.TAB) }
+                SoftKey("Home") { send(Keys.HOME) }
+                SoftKey("End") { send(Keys.END) }
+                SoftKey("PgUp") { send(Keys.PAGE_UP) }
+                SoftKey("PgDn") { send(Keys.PAGE_DOWN) }
+            }
+            KeyRow {
+                FilterChip(
+                    selected = ctrl,
+                    onClick = { ctrl = !ctrl },
+                    label = { Text("Ctrl") },
+                    modifier = Modifier.padding(horizontal = 2.dp).testTag("ctrl_key"),
+                )
+                // 取消、編輯器的存檔選單、快速切換、整頁重畫
+                SoftKey("^C") { send(Keys.ctrl('C')) }
+                SoftKey("^X") { send(Keys.ctrl('X')) }
+                SoftKey("^Z") { send(Keys.ctrl('Z')) }
+                SoftKey("^L") { send(Keys.CTRL_L) }
+                // 不用叫鍵盤就能答的
+                SoftKey("y") { type("y") }
+                SoftKey("n") { type("n") }
+                SoftKey("q") { type("q") }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    singleLine = true,
+                    placeholder = { Text(if (ctrl) "Ctrl ＋ 字母" else "英數、符號、中文") },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { sendTyped(enter = true) }),
+                    modifier = Modifier.weight(1f).testTag("terminal_input"),
+                )
+                TextButton(
+                    onClick = { sendTyped(enter = false) },
+                    enabled = typed.isNotEmpty(),
+                    modifier = Modifier.testTag("terminal_send"),
+                ) { Text("送出") }
+                Button(
+                    onClick = { sendTyped(enter = true) },
+                    modifier = Modifier.testTag("terminal_send_enter"),
+                ) { Text("送出↵") }
+            }
         }
     }
 }

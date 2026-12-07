@@ -31,6 +31,80 @@ class ScreenParserTest {
         return ScreenParser.parse(Screen.of(lines.joinToString("\n")))
     }
 
+    /** 空白的畫面上放幾列字。 */
+    private fun blankWith(vararg rows: Pair<Int, String>): Page {
+        val lines = MutableList(24) { "" }
+        for ((row, text) in rows) lines[row] = text
+        return ScreenParser.parse(Screen.of(lines.joinToString("\n")))
+    }
+
+    /** 上次在編輯器裡斷線，登入時 PTT 問要不要留那篇（pttbbs `restore_backup`；照原始碼寫的）。 */
+    @Test
+    fun unfinishedPostQuestionAtLogin() {
+        val page = blankWith(
+            0 to "【編輯器自動復原】",
+            1 to "您有一篇文章尚未完成，(S)寫入暫存檔 (Q)算了？[S] ",
+            3 to "== 以下為未完成的文章部份內容 ==",
+        )
+        assertTrue("$page", page is Page.UnfinishedPostPrompt)
+    }
+
+    /** 那個畫面第 4 列以下是沒寫完那篇的預覽：裡面有別的提示的字，還是認成沒寫完的文章（不然 Session 會照別的提示按鍵）。 */
+    @Test
+    fun unfinishedPostPreviewMayContainPromptWords() {
+        for (preview in listOf("請按任意鍵繼續", "請輸入代號，或以 guest 參觀", "您覺得這篇文章 1.值得推薦 2.給它噓聲", "確定要離開嗎？[y/N]")) {
+            val page = blankWith(
+                0 to "【編輯器自動復原】",
+                1 to "您有一篇文章尚未完成，(S)寫入暫存檔 (Q)算了？[S] ",
+                3 to "== 以下為未完成的文章部份內容 ==",
+                4 to "第一行",
+                5 to preview,
+            )
+            assertTrue("預覽「$preview」：$page", page is Page.UnfinishedPostPrompt)
+        }
+    }
+
+    /** 進板時問要不要投票（pttbbs `b_notes_poll`、`poll_choose`，第 22 列；照原始碼寫的）：只認最下面兩列。 */
+    @Test
+    fun votePromptsWhenEnteringABoard() {
+        val one = blankWith(0 to "本看板正在進行以下投票：", 2 to "(1) 板主選舉", 22 to "現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : ")
+        assertTrue("$one", one is Page.VotePrompt)
+        val many = blankWith(0 to "本看板正在進行以下投票：", 22 to "請輸入要投的項目，(s)不要再問，或是 [N]離開。 ")
+        assertTrue("$many", many is Page.VotePrompt)
+        val inTitle = blankWith(5 to "現在可以投票嗎？")
+        assertTrue("$inTitle", inTitle !is Page.VotePrompt)
+    }
+
+    /**
+     * 文章列表的第 22 列是一篇文章（最新那頁通常是最後一篇置底文）：標題裡有投票、沒寫完的文章的提示字，還是文章列表。
+     * 認成提示的話 Session 會自己按鍵（投票的提示按 Enter，在列表上就是打開那篇），看板就進不去了。
+     */
+    @Test
+    fun promptWordsInAnArticleTitleAreStillTheList() {
+        for ((row, title) in listOf(
+            22 to "[問題] 現在可以投票嗎？",
+            22 to "[公告] 請輸入要投的項目",
+            22 to "[問題] 您有一篇文章尚未完成",
+            10 to "[問題] 您有一篇文章尚未完成",
+        )) {
+            val lines = Fixtures.text("article-list").lines().toMutableList()
+            lines[row] = Fixtures.articleRow(153910, author = "someone", title = title)
+            val page = ScreenParser.parse(Screen.of(lines.joinToString("\n")))
+            assertTrue("第 $row 列「$title」：$page", page is Page.ArticleList && page.articles.any { it.title == title })
+        }
+    }
+
+    /** 投票箱（pttbbs `poll_vote_one`；照原始碼寫的）：要有標題列的「投票箱」；取消之後的任意鍵在更下面，認成任意鍵。 */
+    @Test
+    fun voteBoxNeedsItsHeader() {
+        val box = blankWith(0 to "【投票箱】", 20 to "輸入您的選擇: ", 22 to "你還可以投  1 票   [ 目前所在頁數  1 / 共  1 頁 (可輸入 '<' '>' 換頁) ]")
+        assertTrue("$box", box is Page.VoteBox)
+        val elsewhere = blankWith(20 to "輸入您的選擇: ")
+        assertTrue("$elsewhere", elsewhere !is Page.VoteBox)
+        val cancelled = blankWith(0 to "【投票箱】", 20 to "輸入您的選擇: 0", 21 to "記得再來投喔!!", 23 to "請按任意鍵繼續")
+        assertTrue("$cancelled", cancelled is Page.PressAnyKey)
+    }
+
     @Test
     fun passwordPromptBelowTheAccountPrompt() {
         val page = loginWith(21 to "請輸入代號，或以 guest 參觀，或以 new 註冊：someone", 22 to "請輸入您的密碼：")

@@ -21,6 +21,24 @@ sealed interface Page {
     /** 「您要刪除以上錯誤嘗試的記錄嗎」。 */
     data class DeleteFailedLoginsPrompt(override val screen: Screen) : Page
 
+    /**
+     * 登入時「您有一篇文章尚未完成，(S)寫入暫存檔 (Q)算了？[S] 」（pttbbs `restore_backup`，第 1 列）：
+     * 上次在編輯器裡斷線，PTT 留了一份備份。照原始碼寫的。
+     */
+    data class UnfinishedPostPrompt(override val screen: Screen) : Page
+
+    /**
+     * 進板時問要不要投票（pttbbs `b_notes_poll`，第 22 列）：只有一個投票是「現在可以投票嗎？ (y)投票 (s)不要再問 [N]晚點再說 : 」，
+     * 好幾個是「請輸入要投的項目，(s)不要再問，或是 [N]離開。」；列表按投票鍵（`poll_vote`）是「請輸入要投的項目，或是 [N]離開。」。
+     * 上面列著「本看板正在進行以下投票：」。照原始碼寫的。
+     */
+    data class VotePrompt(override val screen: Screen) : Page
+
+    /**
+     * 投票箱（pttbbs `poll_vote_one`）：第 0 列「【投票箱】」、第 20 列「輸入您的選擇: 」；打 0 取消。照原始碼寫的。
+     */
+    data class VoteBox(override val screen: Screen) : Page
+
     /** 「請按任意鍵繼續」。 */
     data class PressAnyKey(override val screen: Screen) : Page
 

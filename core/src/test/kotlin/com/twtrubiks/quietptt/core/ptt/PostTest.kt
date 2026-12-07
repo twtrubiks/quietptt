@@ -135,7 +135,8 @@ class PostTest {
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.postOptions("Gossiping") }
             fail("不能發文該丟例外")
-        } catch (e: UnexpectedScreenException) {
+        } catch (e: RefusedException) {
+            // PTT 明白拒絕、不是卡住：App 不給「重新連線」
             assertEquals("無法發文: 您在本看板沒有發表文章權限", e.message)
         }
         // 按掉訊息回到列表
