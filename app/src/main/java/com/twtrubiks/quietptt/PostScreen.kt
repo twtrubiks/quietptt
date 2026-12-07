@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
  *
  * 一進來叫 [Session.postOptions]：在列表按 Ctrl-P 讀出這個板的分類（PTT 列的「種類」），再取消掉；不能發文的板在這裡就會知道原因。
  * 送出用 [Session.post]，走 App 的 scope（離開這一頁也要把 PTT 那邊的流程走完，不能留在編輯器裡），送的時候不給返回。
- * 發好了回看板（[onDone]），看板那一頁重新進來就會看到新文章。失敗顯示原因、「重試」、「切到終端畫面」。
+ * 發好了回看板（[onDone]），看板那一頁重新進來會走到最新那頁（[BoardLists.wrote]），看得到新文章。失敗顯示原因、「重試」、「切到終端畫面」。
  * 記了兩組以上帳號時，標題下面一行「以 代號 發文」（[signedAs]）。
  *
  * 草稿（[PostDrafts]，一個看板一份）：打了東西還沒送就要走，先問「要保留這份草稿嗎？」（取消／捨棄草稿／保留草稿）；
@@ -96,6 +96,7 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
         container.scope.launch {
             try {
                 session.post(board, post)
+                container.boardLists.wrote(board)
                 container.drafts.remove(board)
                 sending.done = true
             } catch (e: CancellationException) {
@@ -103,6 +104,7 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
             } catch (e: PostUnconfirmedException) {
                 // 已經存檔了才出錯：可能發出去了，不給重試（會發兩篇）
                 sending.unconfirmed = true
+                container.boardLists.wrote(board)
                 sending.error = e.message
             } catch (e: Exception) {
                 sending.error = e.message ?: e::class.simpleName

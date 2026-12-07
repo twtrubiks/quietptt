@@ -51,4 +51,14 @@ class BoardListsTest {
         assertNull(lists.get("me", "Board1"))
         assertEquals(listOf(1), lists.get("me", "OneMore")?.map { it.index })
     }
+
+    @Test
+    fun countsWritesPerBoardIgnoringCase() {
+        val lists = BoardLists()
+        assertEquals(0, lists.writes("MobileComm"))
+        lists.wrote("MobileComm")
+        lists.wrote("mobilecomm")
+        assertEquals(2, lists.writes("MOBILECOMM"))
+        assertEquals(0, lists.writes("Soft_Job"))
+    }
 }

@@ -95,6 +95,7 @@ fun ReplyPostScreen(
         container.scope.launch {
             try {
                 session.replyPost(board, index, original, reply, search)
+                container.boardLists.wrote(board)
                 context.toast("回文發好了")
                 sending.done = true
             } catch (e: CancellationException) {
@@ -102,6 +103,7 @@ fun ReplyPostScreen(
             } catch (e: PostUnconfirmedException) {
                 // 已經存檔了才出錯：可能發出去了，不給重試（會發兩篇）
                 sending.unconfirmed = true
+                container.boardLists.wrote(board)
                 sending.error = e.message
             } catch (e: Exception) {
                 sending.error = e.message ?: e::class.simpleName

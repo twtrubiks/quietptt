@@ -152,17 +152,33 @@ fun BoardScreen(
     // 走到最新那頁，接得上就併、接不上就整份換掉。不然文章多的板新文章超過一頁、接不上，列表就一直停在斷線前的樣子
     val connectionId = System.identityHashCode(session)
     var listedOn by rememberSaveable(board, search) { mutableStateOf(connectionId) }
+    // 在這個板發了文、回了文（[BoardLists.wrote]）之後回到這一頁：終端停在原本那頁（回文的話是那篇所在的頁），新文章不一定在上面。
+    // 跟先列上次記下來的一樣走到最新那頁再併；搜尋結果重搜一次（[Session.reloadBoard]）。併完回到最上面（[showNewest]），看得到剛發的那篇
+    var seenWrites by rememberSaveable(board, search) { mutableStateOf(boardLists.writes(board)) }
+    var showNewest by remember { mutableStateOf(false) }
     val navigation = rememberNavigation(session, board to search) {
         if (listedOn != connectionId) {
             if (search == null && articles.isNotEmpty()) fromCache = true
             listedOn = connectionId
+        }
+        val writes = boardLists.writes(board)
+        val wrote = writes != seenWrites
+        if (wrote && search == null) {
+            if (articles.isNotEmpty()) fromCache = true
+            showNewest = true
+            seenWrites = writes
         }
         noResults = if (search == null) {
             // 第一次列（列表還是空的，或先列的是上次記下來的）要走到最新那頁：同一條連線再進同一個板，PTT 停在上次游標的位置。從文章退回來不用
             showBoard(board, newest = articles.isEmpty() || fromCache)
             false
         } else {
-            searchArticles(board, search) == null
+            val found = if (wrote) reloadBoard(board, search) else searchArticles(board, search)
+            if (wrote) {
+                showNewest = true
+                seenWrites = writes
+            }
+            found == null
         }
     }
     // 等 Session 走完（[Navigation.done]）才併：走到一半的畫面可能是上一次搜尋的結果，或再進板時 PTT 停的舊位置（接不上最新那頁，併了最新的就進不來）
@@ -199,9 +215,10 @@ fun BoardScreen(
         if (connects || fromCache) {
             articles = if (connects) articles.mergedWith(live.articles) else live.articles
             fromCache = false
-            // 整份換掉的也回到最上面：原本捲到的那幾篇已經不在列表裡了
-            if (atTop || !connects) listState.scrollToItem(0)
+            // 整份換掉的也回到最上面：原本捲到的那幾篇已經不在列表裡了。剛發文、回文的也是：要看到剛發的那篇
+            if (atTop || !connects || showNewest) listState.scrollToItem(0)
         }
+        showNewest = false
     }
     // 記下列過的，下次進這個板先列（搜尋結果不記；先列的上次那份還沒換成新的也不記）
     LaunchedEffect(articles, fromCache) {

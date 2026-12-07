@@ -6,7 +6,7 @@ import com.twtrubiks.quietptt.core.ptt.ArticleSummary
  * 看板上次列過的文章（[BoardScreen]：再進同一個板先列這份，PTT 走到最新那頁再併進來或換掉）。
  * **只在記憶體**，不存檔：App 的 process 結束就沒了。跟著帳號（未讀的「+」每個帳號不一樣）；
  * 最多記 [MAX_BOARDS] 個板（最久沒用的先丟），每個板留最新的 [MAX_ARTICLES] 篇一般文章與全部置底文。
- * 搜尋結果不記（序號是結果裡的第幾筆，下次搜的不一定一樣）。主執行緒與背景都可能叫，所以加鎖。
+ * 另外記每個板發文、回文了幾次（[wrote]）。搜尋結果不記（序號是結果裡的第幾筆，下次搜的不一定一樣）。主執行緒與背景都可能叫，所以加鎖。
  */
 class BoardLists {
     private val lists = object : LinkedHashMap<String, List<ArticleSummary>>(16, 0.75f, true) {
@@ -25,6 +25,18 @@ class BoardLists {
         if (numbered.isEmpty() && pinned.isEmpty()) return
         lists[key(account, board)] = numbered + pinned
     }
+
+    private val writes = HashMap<String, Int>()
+
+    /** 在 [board] 發了文或回了文（板名不分大小寫）：[BoardScreen] 回到畫面上時看 [writes] 變了，就走到最新那頁。 */
+    @Synchronized
+    fun wrote(board: String) {
+        writes.merge(board.lowercase(), 1, Int::plus)
+    }
+
+    /** 在 [board] 發文、回文了幾次（只在記憶體）。 */
+    @Synchronized
+    fun writes(board: String): Int = writes[board.lowercase()] ?: 0
 
     private fun key(account: String, board: String) = account.lowercase() + "\n" + board.lowercase()
 
