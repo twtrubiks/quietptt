@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.io.File
@@ -24,6 +25,9 @@ import java.io.PrintStream
 import java.nio.charset.Charset
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+
+/** `--e2e`、`--e2e-write` 有步驟失敗時設成 1：程式用這個當 exit code 結束，腳本、CI 不必去讀印出來的字。 */
+internal var exitCode = 0
 
 /**
  * 連真的 PTT（跟 App 同一套 Transport 與 Terminal），邊走邊錄。雲端 VM 用 `--ws`（SSH 的 22 埠被擋）、帳密用 `:login` 從環境變數讀。
@@ -51,12 +55,14 @@ fun main(args: Array<String>): Unit = runBlocking {
     // --e2e-write：發文、推文、改標題、編輯、刪文，只在 Test 板、只動自己發的那篇（見 WriteEndToEnd.kt）。使用者要求才跑
     if ("--e2e-write" in args) {
         writeEndToEnd()
+        if (exitCode != 0) exitProcess(exitCode)
         return@runBlocking
     }
     // --e2e [看板]：用 App 的 Session 照 App 的順序走一次（見 EndToEnd.kt），不錄影
     // 加 --ssh 走 SSH（App 預設的連線方式），不然走 WebSocket；走完印一份時間量測
     args.indexOf("--e2e").takeIf { it >= 0 }?.let { i ->
         endToEnd(args.getOrNull(i + 1)?.takeUnless { it.startsWith("--") } ?: "MobileComm", ssh = "--ssh" in args)
+        if (exitCode != 0) exitProcess(exitCode)
         return@runBlocking
     }
     // --timing 錄影檔…：分析錄好的錄影（recording-時間.txt），每個檔印一份時間量測。不連 PTT

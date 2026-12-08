@@ -94,8 +94,9 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
             session.send(Keys.PAGE_DOWN)
             session.screens.first { (ScreenParser.parse(it) as? Page.Favorites)?.boards?.firstOrNull()?.index?.let { i -> i > 1 } == true }
             val fromPage2 = step("游標在第 2 頁時讀整份") { session.allFavorites() } ?: return
-            say("  ${fromPage2.size} 個，跟第一次的一樣：${fromPage2 == all}，終端回到第 1 頁：${(session.page as? Page.Favorites)?.boards?.firstOrNull()?.index == all.first().index}")
-            if (fromPage2 != all) failed = true
+            val samePage2 = fromPage2.withoutLiveFields() == all.withoutLiveFields()
+            say("  ${fromPage2.size} 個，跟第一次的一樣：$samePage2（${liveChanges(fromPage2, all)}），終端回到第 1 頁：${(session.page as? Page.Favorites)?.boards?.firstOrNull()?.index == all.first().index}")
+            if (!samePage2) failed = true
         }
 
         val list = step("進 $board") { session.showBoard(board) } ?: return
@@ -193,10 +194,8 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
         if (session.page !is Page.Favorites) failed = true
         // 從看板退回來游標停在那個板（可能在後面幾頁）：整份再讀一次要跟一開始的一樣
         val again = step("退回之後再讀整份") { session.allFavorites() } ?: return
-        // 「有新文章」的記號（unread）隔了這麼久會變（剛讀過的板、別的板有新文）：不算，只說幾個變了
-        val unreadChanged = again.zip(all).count { (a, b) -> a.unread != b.unread }
-        val sameBoards = again.map { it.copy(unread = false) } == all.map { it.copy(unread = false) }
-        say("  ${again.size} 個，跟一開始的一樣：$sameBoards（「有新文章」記號變了 $unreadChanged 個）")
+        val sameBoards = again.withoutLiveFields() == all.withoutLiveFields()
+        say("  ${again.size} 個，跟一開始的一樣：$sameBoards（${liveChanges(again, all)}）")
         if (!sameBoards) failed = true
         // 第二次進同一個板（App 從我的最愛再點一次）：PTT 停在上次游標的位置，newest 要走到最新那頁
         val reentered = step("再進一次 $board（走到最新那頁）") { session.showBoard(board, newest = true) } ?: return
@@ -213,6 +212,7 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
         scope.cancel()
         http.dispatcher.executorService.shutdown()
         say(if (failed) "有步驟失敗" else "全部走完")
+        if (failed) exitCode = 1
         say("")
         say("${if (ssh) "SSH" else "WebSocket"}　" + Timing.report(timing.recording(), Session.QUIET_MS))
     }
@@ -383,9 +383,21 @@ private fun checkFavorites(all: List<Board>, first: Page.Favorites, session: Ses
     val backOnFirstPage = now?.boards?.firstOrNull()?.index == first.boards.firstOrNull()?.index
     say("  ${all.size} 個（第一頁 ${first.boards.size} 個，${((numbers.lastOrNull() ?: 0) + 19) / 20} 頁），序號 ${numbers.firstOrNull()}～${numbers.lastOrNull()}，" +
         "沒列出來的序號（分隔線）${skipped.size} 個，目錄 ${all.count { it.isFolder }} 個；翻完終端回到第 1 頁：$backOnFirstPage")
-    val ok = all.take(first.boards.size) == first.boards && numbers.zipWithNext().all { (a, b) -> b > a } && backOnFirstPage
+    val ok = all.take(first.boards.size).withoutLiveFields() == first.boards.withoutLiveFields() && numbers.zipWithNext().all { (a, b) -> b > a } && backOnFirstPage
     if (!ok) say("  ✗ 整份跟第一頁對不上、序號沒有一路變大、或終端沒回到第 1 頁")
     return ok
+}
+
+/**
+ * 比對兩次讀到的我的最愛用：拿掉會自己變的欄位。人氣（[Board.popularity]）隨時在變；「有新文章」的記號（[Board.unread]）
+ * 剛讀過的板、別的板有新文就變。比的是剩下的：有哪些板、順序、序號、標題、分類、是不是目錄。
+ */
+private fun List<Board>.withoutLiveFields() = map { it.copy(unread = false, popularity = null) }
+
+/** [now] 跟 [before] 比，人氣、「有新文章」的記號各變了幾個：只印數字，不印板名。 */
+private fun liveChanges(now: List<Board>, before: List<Board>): String {
+    val pairs = now.zip(before)
+    return "「有新文章」記號變了 ${pairs.count { (a, b) -> a.unread != b.unread }} 個、人氣變了 ${pairs.count { (a, b) -> a.popularity != b.popularity }} 個"
 }
 
 /**

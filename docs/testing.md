@@ -59,6 +59,8 @@ tools/capture/build/install/capture/bin/capture --ws
 tools/capture/build/install/capture/bin/capture --e2e MobileComm
 ```
 
+每一步印「✓」或「✗」，最後一行是「全部走完」或「有步驟失敗」；有步驟失敗時 exit code 是 1（`--e2e-write` 也是），不必去讀印出來的字。
+
 **時間量測**：`--e2e` 走完之後印一份——每次送鍵之後 PTT 的回應分幾段來、段跟段隔多久（`core/.../record/Timing.kt`），
 用來看 `Session.QUIET_MS`（畫面多久沒變就當它畫完）該是多少：
 

@@ -277,5 +277,6 @@ suspend fun writeEndToEnd() {
         scope.cancel()
         http.dispatcher.executorService.shutdown()
         say(if (failed) "有步驟失敗" else "全部走完")
+        if (failed) exitCode = 1
     }
 }
