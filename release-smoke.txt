@@ -1,0 +1,7 @@
+Starting: Intent { cmp=com.twtrubiks.quietptt/.MainActivity }
+Status: ok
+Activity: com.twtrubiks.quietptt/.MainActivity
+ThisTime: 1243
+TotalTime: 1243
+WaitTime: 1459
+Complete

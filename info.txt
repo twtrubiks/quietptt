@@ -1,0 +1,5 @@
+branch: feat/terminal-recovery
+commit: b21a02e0155755aa5a98e10a490db589a978fa4b
+api level: 28
+run: https://github.com/twtrubiks/quietptt/actions/runs/47966738327
+job status: success

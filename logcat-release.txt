@@ -1,0 +1,295 @@
+--------- beginning of system
+12-08 02:04:38.512  1965  2083 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+--------- beginning of main
+12-08 02:04:39.055  3353  3353 W ndroid.keychai: Unexpected CPU variant for X86 using defaults: x86_64
+12-08 02:04:39.059  1965  1982 I ActivityManager: Start proc 3353:com.android.keychain/1000 for service com.android.keychain/.KeyChainService
+12-08 02:04:39.078  3353  3353 I ndroid.keychai: The ClassLoaderContext is a special shared library.
+12-08 02:04:39.086  1965  1977 I ActivityManager: Killing 2942:com.android.camera2/u0a44 (adj 906): empty #17
+12-08 02:04:39.086  1965  1983 W libprocessgroup: kill(-2942, 9) failed: No such process
+12-08 02:04:39.121  1919  1919 I Zygote  : Process 2942 exited due to signal (9)
+12-08 02:04:39.131  1965  1983 W libprocessgroup: kill(-2942, 9) failed: No such process
+12-08 02:04:39.131  1965  1983 I libprocessgroup: Successfully killed process cgroup uid 10044 pid 2942 in 44ms
+12-08 02:04:39.162  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@fb54e96)
+12-08 02:04:39.162  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@fb54e96)
+12-08 02:04:39.293  1965  1977 I ActivityManager: Force stopping com.twtrubiks.quietptt appid=10067 user=0: clear data
+12-08 02:04:39.294  1965  1980 I ActivityManager: Force stopping com.twtrubiks.quietptt appid=10067 user=-1: clearApplicationUserData
+12-08 02:04:39.294  1965  1977 D ZenLog  : config: removeAutomaticZenRules,ZenModeConfig[user=0,allowAlarms=true,allowMedia=true,allowSystem=false,allowReminders=false,allowEvents=false,allowCalls=true,allowRepeatCallers=true,allowMessages=false,allowCallsFrom=stars,allowMessagesFrom=contacts,suppressedVisualEffects=511,areChannelsBypassingDnd=false,automaticRules={EVENTS_DEFAULT_RULE=ZenRule[enabled=false,snoozing=false,name=Event,zenMode=ZEN_MODE_IMPORTANT_INTERRUPTIONS,conditionId=condition://android/event?userId=-10000&calendar=&reply=1,condition=Condition[id=condition://android/event?userId=-10000&calendar=&reply=1,summary=...,line1=...,line2=...,icon=0,state=STATE_FALSE,flags=2],component=ComponentInfo{android/com.android.server.notification.EventConditionProvider},id=EVENTS_DEFAULT_RULE,creationTime=1796695447137,enabler=null], EVERY_NIGHT_DEFAULT_RULE=ZenRule[enabled=false,snoozing=false,name=Sleeping,zenMode=ZEN_MODE_IMPORTANT_INTERRUPTIONS,conditionId=condition://android/schedule?days=1.2.3.4.5.6.7&start=22.0&end=7.0&exitAtAlarm=true,condition=Condition[id=condition://android/schedule?days=1.2.3.4.5.6.7&start=22.0&end=7.0&exitAtAlarm=true,summary=...,line1=...,line2=...,icon=0,state=STATE_TRUE,flags=2],component=ComponentInfo{android/com.android.server.notification.ScheduleConditionProvider},id=EVERY_NIGHT_DEFAULT_RULE,creationTime=1796695447136,enabler=null]},manualRule=null],Diff[]
+12-08 02:04:39.294  1965  1977 I ConditionProviders: Disallowing condition provider com.twtrubiks.quietptt
+12-08 02:04:39.295  1965  1965 D ZenLog  : set_zen_mode: off,removeAutomaticZenRules
+12-08 02:04:39.297  1965  2083 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-08 02:04:39.297  1716  1716 I keystore: clear_uid 10067
+12-08 02:04:39.315  2200  2200 D CarrierSvcBindHelper: No carrier app for: 0
+12-08 02:04:39.316  3379  3379 W oid.documentsu: Unexpected CPU variant for X86 using defaults: x86_64
+12-08 02:04:39.319  1965  1982 I ActivityManager: Start proc 3379:com.android.documentsui/u0a14 for broadcast com.android.documentsui/.PackageReceiver
+12-08 02:04:39.329  3379  3379 I oid.documentsu: The ClassLoaderContext is a special shared library.
+12-08 02:04:39.351  1965  2048 I ActivityManager: Killing 2962:com.android.contacts/u0a9 (adj 906): empty #17
+12-08 02:04:39.352  1965  1983 W libprocessgroup: kill(-2962, 9) failed: No such process
+12-08 02:04:39.367  3402  3402 W externalstorag: Unexpected CPU variant for X86 using defaults: x86_64
+12-08 02:04:39.370  1965  1982 I ActivityManager: Start proc 3402:com.android.externalstorage/u0a16 for content provider com.android.externalstorage/.ExternalStorageProvider
+12-08 02:04:39.376  1965  2301 I ActivityManager: Killing 2392:com.android.deskclock/u0a55 (adj 906): empty #17
+12-08 02:04:39.382  3402  3402 I externalstorag: The ClassLoaderContext is a special shared library.
+12-08 02:04:39.388  3402  3402 D ExternalStorage: After updating volumes, found 2 active roots
+12-08 02:04:39.389  3379  3379 I ProvidersCache: Updating roots due to change at content://com.android.externalstorage.documents
+12-08 02:04:39.391  1965  1983 W libprocessgroup: kill(-2962, 9) failed: No such process
+12-08 02:04:39.391  1919  1919 I Zygote  : Process 2962 exited due to signal (9)
+12-08 02:04:39.411  1919  1919 I Zygote  : Process 2392 exited due to signal (9)
+12-08 02:04:39.427  3421  3421 W com.android.mt: Unexpected CPU variant for X86 using defaults: x86_64
+12-08 02:04:39.428  1965  1982 I ActivityManager: Start proc 3421:com.android.mtp/u0a10 for content provider com.android.mtp/.MtpDocumentsProvider
+12-08 02:04:39.434  1965  2301 I ActivityManager: Killing 2707:com.android.managedprovisioning/u0a33 (adj 906): empty #17
+12-08 02:04:39.436  1965  1983 W libprocessgroup: kill(-2962, 9) failed: No such process
+12-08 02:04:39.436  1965  1983 I libprocessgroup: Successfully killed process cgroup uid 10009 pid 2962 in 84ms
+12-08 02:04:39.436  1965  1983 W libprocessgroup: kill(-2392, 9) failed: No such process
+12-08 02:04:39.436  1965  1983 I libprocessgroup: Successfully killed process cgroup uid 10055 pid 2392 in 0ms
+12-08 02:04:39.436  1965  1983 W libprocessgroup: kill(-2707, 9) failed: No such process
+12-08 02:04:39.439  3421  3421 I com.android.mt: The ClassLoaderContext is a special shared library.
+12-08 02:04:39.458  1965  1980 I ActivityManager: Force stopping com.twtrubiks.quietptt appid=10067 user=-1: installPackageLI
+12-08 02:04:39.474  1965  1993 I PackageManager: Update package com.twtrubiks.quietptt code path from /data/app/com.twtrubiks.quietptt-9aF_1fDTFKjpRfuvy33K8A== to /data/app/com.twtrubiks.quietptt-50k0vUdoncHDK0W9Jy9kMA==; Retain data and using new
+12-08 02:04:39.474  1965  1993 I PackageManager: Update package com.twtrubiks.quietptt resource path from /data/app/com.twtrubiks.quietptt-9aF_1fDTFKjpRfuvy33K8A== to /data/app/com.twtrubiks.quietptt-50k0vUdoncHDK0W9Jy9kMA==; Retain data and using new
+12-08 02:04:39.481  1965  1983 W libprocessgroup: kill(-2707, 9) failed: No such process
+12-08 02:04:39.481  1919  1919 I Zygote  : Process 2707 exited due to signal (9)
+12-08 02:04:39.495  1715  2012 D installd: Detected label change from u:object_r:app_data_file:s0 to u:object_r:app_data_file:s0:c67,c256,c512,c768 at /data/data/com.twtrubiks.quietptt/cache; running recursive restorecon
+12-08 02:04:39.495  1715  2012 D installd: Detected label change from u:object_r:app_data_file:s0 to u:object_r:app_data_file:s0:c67,c256,c512,c768 at /data/data/com.twtrubiks.quietptt/code_cache; running recursive restorecon
+12-08 02:04:39.496  1715  2012 D installd: Detected label change from u:object_r:app_data_file:s0 to u:object_r:app_data_file:s0:c67,c256,c512,c768 at /data/user_de/0/com.twtrubiks.quietptt/cache; running recursive restorecon
+12-08 02:04:39.496  1715  2012 D installd: Detected label change from u:object_r:app_data_file:s0 to u:object_r:app_data_file:s0:c67,c256,c512,c768 at /data/user_de/0/com.twtrubiks.quietptt/code_cache; running recursive restorecon
+12-08 02:04:39.499  1965  1993 I PackageManager.DexOptimizer: Running dexopt (dexoptNeeded=1) on: /data/app/com.twtrubiks.quietptt-50k0vUdoncHDK0W9Jy9kMA==/base.apk pkg=com.twtrubiks.quietptt isa=x86_64 dexoptFlags=boot_complete,profile_guided,public,enable_hidden_api_checks targetFilter=speed-profile oatDir=/data/app/com.twtrubiks.quietptt-50k0vUdoncHDK0W9Jy9kMA==/oat classLoaderContext=PCL[]
+12-08 02:04:39.499  1715  2012 V installed: DexInv: --- BEGIN '/data/app/com.twtrubiks.quietptt-50k0vUdoncHDK0W9Jy9kMA==/base.apk' ---
+12-08 02:04:39.507  3439  3439 W dex2oat : Unexpected CPU variant for X86 using defaults: x86_64
+12-08 02:04:39.507  3439  3439 I dex2oat : /system/bin/dex2oat --input-vdex-fd=-1 --output-vdex-fd=10 --compiler-filter=speed-profile --classpath-dir=/data/app/com.twtrubiks.quietptt-50k0vUdoncHDK0W9Jy9kMA== --class-loader-context=PCL[] --generate-mini-debug-info --compact-dex-level=none --compilation-reason=install
+12-08 02:04:39.521  1965  1983 W libprocessgroup: kill(-2707, 9) failed: No such process
+12-08 02:04:39.521  1965  1983 I libprocessgroup: Successfully killed process cgroup uid 10033 pid 2707 in 84ms
+12-08 02:04:39.616  3439  3439 W dex2oat : Accessing hidden method Landroid/graphics/Canvas;->drawPatch(Landroid/graphics/NinePatch;Landroid/graphics/Rect;Landroid/graphics/Paint;)V (dark greylist, linking)
+12-08 02:04:39.616  3439  3439 W dex2oat : Accessing hidden method Landroid/graphics/Canvas;->drawPatch(Landroid/graphics/NinePatch;Landroid/graphics/RectF;Landroid/graphics/Paint;)V (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getScaleX()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setScaleX(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getScaleY()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setScaleY(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getTranslationX()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setTranslationX(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getTranslationY()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setTranslationY(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getElevation()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setElevation(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getRotation()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotation(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getRotationX()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotationX(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getRotationY()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotationY(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getCameraDistance()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setCameraDistance(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getPivotX()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getPivotY()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotY(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getClipToOutline()Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getAlpha()F (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setAlpha(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->offsetTopAndBottom(I)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->hasOverlappingRendering()Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setScaleY(F)Z (dark greylist, linking)
+12-08 02:04:39.647  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getMatrix(Landroid/graphics/Matrix;)V (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerPaint(Landroid/graphics/Paint;)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setCameraDistance(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotationX(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerPaint(Landroid/graphics/Paint;)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerPaint(Landroid/graphics/Paint;)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerPaint(Landroid/graphics/Paint;)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotY(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotY(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotationY(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setAlpha(F)Z (dark greylist, linking)
+12-08 02:04:39.648  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setElevation(F)Z (dark greylist, linking)
+12-08 02:04:39.649  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotation(F)Z (dark greylist, linking)
+12-08 02:04:39.649  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setTranslationY(F)Z (dark greylist, linking)
+12-08 02:04:39.649  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setOutline(Landroid/graphics/Outline;)Z (dark greylist, linking)
+12-08 02:04:39.649  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setScaleX(F)Z (dark greylist, linking)
+12-08 02:04:39.649  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:39.649  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotY(F)Z (dark greylist, linking)
+12-08 02:04:39.649  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setTranslationX(F)Z (dark greylist, linking)
+12-08 02:04:40.011  3439  3441 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getAmbientShadowColor()I (dark greylist, linking)
+12-08 02:04:40.011  3439  3441 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getSpotShadowColor()I (dark greylist, linking)
+12-08 02:04:40.012  3439  3441 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setAmbientShadowColor(I)Z (dark greylist, linking)
+12-08 02:04:40.012  3439  3441 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setSpotShadowColor(I)Z (dark greylist, linking)
+12-08 02:04:40.012  3439  3439 W dex2oat : Accessing hidden method Landroid/graphics/Paint;->getTextBounds(Ljava/lang/CharSequence;IILandroid/graphics/Rect;)V (dark greylist, linking)
+12-08 02:04:40.162  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@dad7b1e)
+12-08 02:04:40.162  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@dad7b1e)
+12-08 02:04:40.988  3439  3439 W dex2oat : Accessing hidden method Landroid/graphics/Canvas;->drawPatch(Landroid/graphics/NinePatch;Landroid/graphics/Rect;Landroid/graphics/Paint;)V (dark greylist, linking)
+12-08 02:04:40.989  3439  3439 W dex2oat : Accessing hidden method Landroid/graphics/Canvas;->drawPatch(Landroid/graphics/NinePatch;Landroid/graphics/RectF;Landroid/graphics/Paint;)V (dark greylist, linking)
+12-08 02:04:40.989  3439  3439 W dex2oat : Accessing hidden method Landroid/graphics/Paint;->getTextBounds(Ljava/lang/CharSequence;IILandroid/graphics/Rect;)V (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getAlpha()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getAmbientShadowColor()I (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getCameraDistance()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getClipToOutline()Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getElevation()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getMatrix(Landroid/graphics/Matrix;)V (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getPivotX()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getPivotY()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getRotation()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getRotationX()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getRotationY()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getScaleX()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getScaleY()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getSpotShadowColor()I (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getTranslationX()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->getTranslationY()F (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->hasOverlappingRendering()Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->offsetTopAndBottom(I)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setAlpha(F)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setAmbientShadowColor(I)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setCameraDistance(F)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setElevation(F)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerPaint(Landroid/graphics/Paint;)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setOutline(Landroid/graphics/Outline;)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setPivotY(F)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotation(F)Z (dark greylist, linking)
+12-08 02:04:40.990  3439  3439 W dex2oat : Accessing hidden method Landroid/view/RenderNode;->setRotationX(F)Z (dark greylist, linking)
+12-08 02:04:41.008  3439  3439 I dex2oat : Explicit concurrent copying GC freed 19038(2MB) AllocSpace objects, 0(0B) LOS objects, 99% free, 728B/1536KB, paused 477us total 5.249ms
+12-08 02:04:41.161  3439  3439 I dex2oat : dex2oat took 1.654s (2.673s cpu) (threads: 2) arena alloc=85KB (87176B) java alloc=16KB (17112B) native alloc=5MB (5588816B) free=2MB (2275504B)
+12-08 02:04:41.164  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@594bfff)
+12-08 02:04:41.165  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@594bfff)
+12-08 02:04:41.165  1715  2012 V installed: DexInv: --- END '/data/app/com.twtrubiks.quietptt-50k0vUdoncHDK0W9Jy9kMA==/base.apk' (success) ---
+12-08 02:04:41.166  1965  1993 D PackageManager: Instant App installer not found with android.intent.action.INSTALL_INSTANT_APP_PACKAGE
+12-08 02:04:41.166  1965  1993 D PackageManager: Clear ephemeral installer activity
+12-08 02:04:41.188  1965  1993 I system_server: Explicit concurrent copying GC freed 42080(2MB) AllocSpace objects, 32(1408KB) LOS objects, 42% free, 5MB/9MB, paused 458us total 21.460ms
+12-08 02:04:41.189  1965  1973 D         : HostConnection::get() New Host Connection established 0x7d3765e1c040, tid 1973
+12-08 02:04:41.190  1715  2012 E         : Couldn't opendir /data/app/vmdl717001173.tmp: No such file or directory
+12-08 02:04:41.190  1715  2012 E installd: Failed to delete /data/app/vmdl717001173.tmp: No such file or directory
+12-08 02:04:41.191  1965  1993 I ActivityManager: Force stopping com.twtrubiks.quietptt appid=10067 user=0: pkg removed
+12-08 02:04:41.203  1965  2036 I InputReader: Reconfiguring input devices.  changes=0x00000010
+12-08 02:04:41.220  1965  2301 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_REMOVED dat=package:com.twtrubiks.quietptt flg=0x4000010 (has extras) } to com.android.musicfx/.Compatibility$Receiver
+12-08 02:04:41.204  1965  2036 I chatty  : uid=1000(system) InputReader identical 1 line
+12-08 02:04:41.204  1965  2036 I InputReader: Reconfiguring input devices.  changes=0x00000010
+12-08 02:04:41.223  1965  1979 E memtrack: Couldn't load memtrack module
+12-08 02:04:41.223  1965  1979 W android.os.Debug: failed to get memory consumption info: -1
+12-08 02:04:41.229  1965  1965 I Telecom : DefaultDialerCache: Refreshing default dialer for user 0: now com.android.dialer: DDC.oR@AHI
+12-08 02:04:41.240  1965  1979 E memtrack: Couldn't load memtrack module
+12-08 02:04:41.240  1965  1979 W android.os.Debug: failed to get memory consumption info: -1
+12-08 02:04:41.247  1965  3420 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_ADDED dat=package:com.twtrubiks.quietptt flg=0x4000010 (has extras) } to com.android.musicfx/.Compatibility$Receiver
+12-08 02:04:41.248  1965  1980 W BroadcastQueue: Background execution not allowed: receiving Intent { act=android.intent.action.PACKAGE_REPLACED dat=package:com.twtrubiks.quietptt flg=0x4000010 (has extras) } to com.android.musicfx/.Compatibility$Receiver
+12-08 02:04:41.280  2200  2200 D CarrierSvcBindHelper: No carrier app for: 0
+12-08 02:04:41.297  1965  3420 I ActivityManager: START u0 {flg=0x10000000 cmp=com.twtrubiks.quietptt/.MainActivity} from uid 2000
+12-08 02:04:41.281  2200  2200 D CarrierSvcBindHelper: No carrier app for: 0
+12-08 02:04:41.298  2200  2200 D CarrierConfigLoader: mHandler: 9 phoneId: 0
+12-08 02:04:41.452  1965  1979 E memtrack: Couldn't load memtrack module
+12-08 02:04:41.452  1965  1979 W android.os.Debug: failed to get memory consumption info: -1
+12-08 02:04:41.507  1965  1979 E memtrack: Couldn't load memtrack module
+12-08 02:04:41.507  1965  1979 W android.os.Debug: failed to get memory consumption info: -1
+12-08 02:04:41.513  3453  3453 W rubiks.quietpt: Unexpected CPU variant for X86 using defaults: x86_64
+12-08 02:04:41.516  1965  1982 I ActivityManager: Start proc 3453:com.twtrubiks.quietptt/u0a67 for activity com.twtrubiks.quietptt/.MainActivity
+12-08 02:04:41.568  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:41.574  1965  1979 D AutofillManagerServiceImpl: Reset component for user 0 ()
+12-08 02:04:41.574  1965  1981 D AutofillUI: destroySaveUiUiThread(): already destroyed
+12-08 02:04:41.574  1965  1979 D AutofillManagerServiceImpl: Reset component for user 0 ()
+12-08 02:04:41.574  1965  1979 D FieldClassificationStrategy: reset(): service is not bound. Do nothing.
+12-08 02:04:41.574  1965  1979 W VoiceInteractionManagerService: no available voice recognition services found for user 0
+12-08 02:04:41.682  3453  3453 D OpenGLRenderer: Skia GL Pipeline
+12-08 02:04:41.688  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:41.690  1918  1927 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-08 02:04:42.018  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:42.019  3453  3474 D         : HostConnection::get() New Host Connection established 0x7d37871fda40, tid 3474
+12-08 02:04:42.020  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:42.022  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:42.038  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->getScaleX()F (dark greylist, linking)
+12-08 02:04:42.038  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setScaleY(F)Z (dark greylist, linking)
+12-08 02:04:42.038  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->getMatrix(Landroid/graphics/Matrix;)V (dark greylist, linking)
+12-08 02:04:42.039  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setLayerPaint(Landroid/graphics/Paint;)Z (dark greylist, linking)
+12-08 02:04:42.039  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setCameraDistance(F)Z (dark greylist, linking)
+12-08 02:04:42.039  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setRotationX(F)Z (dark greylist, linking)
+12-08 02:04:42.040  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-08 02:04:42.040  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-08 02:04:42.040  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-08 02:04:42.040  3453  3453 I chatty  : uid=10067(com.twtrubiks.quietptt) identical 1 line
+12-08 02:04:42.040  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-08 02:04:42.040  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:42.040  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:42.044  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setRotationY(F)Z (dark greylist, linking)
+12-08 02:04:42.044  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setAlpha(F)Z (dark greylist, linking)
+12-08 02:04:42.044  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setElevation(F)Z (dark greylist, linking)
+12-08 02:04:42.045  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setRotation(F)Z (dark greylist, linking)
+12-08 02:04:42.045  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setTranslationY(F)Z (dark greylist, linking)
+12-08 02:04:42.045  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setOutline(Landroid/graphics/Outline;)Z (dark greylist, linking)
+12-08 02:04:42.045  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setScaleX(F)Z (dark greylist, linking)
+12-08 02:04:42.045  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-08 02:04:42.049  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setTranslationX(F)Z (dark greylist, linking)
+12-08 02:04:42.050  3453  3453 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->getScaleX()F (dark greylist, linking)
+12-08 02:04:42.073  2092  2357 D EGL_emulation: eglMakeCurrent: 0x7d376f85c820: ver 3 0 (tinfo 0x7d377efab800)
+12-08 02:04:42.080  2584  2714 D EGL_emulation: eglMakeCurrent: 0x7d3771f0bb80: ver 3 0 (tinfo 0x7d3771e90a40)
+12-08 02:04:42.089  3453  3474 I ConfigStore: android::hardware::configstore::V1_0::ISurfaceFlingerConfigs::hasWideColorDisplay retrieved: 0
+12-08 02:04:42.089  3453  3474 I ConfigStore: android::hardware::configstore::V1_0::ISurfaceFlingerConfigs::hasHDRDisplay retrieved: 0
+12-08 02:04:42.089  3453  3474 I OpenGLRenderer: Initialized EGL, version 1.4
+12-08 02:04:42.089  3453  3474 D OpenGLRenderer: Swap behavior 1
+12-08 02:04:42.106  2092  2357 D EGL_emulation: eglMakeCurrent: 0x7d376f85c820: ver 3 0 (tinfo 0x7d377efab800)
+12-08 02:04:42.107  3453  3474 D EGL_emulation: eglCreateContext: 0x7d377ee73ae0: maj 3 min 0 rcv 3
+12-08 02:04:42.113  3453  3474 D EGL_emulation: eglMakeCurrent: 0x7d377ee73ae0: ver 3 0 (tinfo 0x7d377efabb80)
+12-08 02:04:42.156  1918  2033 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-08 02:04:42.163  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@9215ce2)
+12-08 02:04:42.164  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@9215ce2)
+12-08 02:04:42.290  3453  3474 D EGL_emulation: eglMakeCurrent: 0x7d377ee73ae0: ver 3 0 (tinfo 0x7d377efabb80)
+12-08 02:04:42.742  3453  3474 I OpenGLRenderer: Davey! duration=973ms; Flags=1, IntendedVsync=66547703945, Vsync=67031037259, OldestInputEvent=9223372036854775807, NewestInputEvent=0, HandleInputStart=67035169130, AnimationStart=67035205760, PerformTraversalsStart=67040304190, DrawStart=67047325820, SyncQueued=67069339450, SyncStart=67069893460, IssueDrawCommandsStart=67070130650, SwapBuffers=67415190820, FrameCompleted=67521870170, DequeueBufferDuration=41000, QueueBufferDuration=330000, 
+12-08 02:04:42.754  1965  1988 I ActivityManager: Displayed com.twtrubiks.quietptt/.MainActivity: +1s243ms
+12-08 02:04:42.781  3453  3453 I Choreographer: Skipped 30 frames!  The application may be doing too much work on its main thread.
+12-08 02:04:42.986  1918  1927 W SurfaceFlinger: Attempting to set client state on removed layer: Splash Screen com.twtrubiks.quietptt#0
+12-08 02:04:42.986  1918  1927 W SurfaceFlinger: Attempting to destroy on removed layer: Splash Screen com.twtrubiks.quietptt#0
+12-08 02:04:43.059  2092  2357 D EGL_emulation: eglMakeCurrent: 0x7d376f85c820: ver 3 0 (tinfo 0x7d377efab800)
+12-08 02:04:43.124  2092  2357 I chatty  : uid=10017(com.android.systemui) RenderThread identical 3 lines
+12-08 02:04:43.156  2092  2357 D EGL_emulation: eglMakeCurrent: 0x7d376f85c820: ver 3 0 (tinfo 0x7d377efab800)
+12-08 02:04:43.163  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@d31a2eb)
+12-08 02:04:43.165  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@d31a2eb)
+12-08 02:04:43.182  2092  2357 D EGL_emulation: eglMakeCurrent: 0x7d376f85c820: ver 3 0 (tinfo 0x7d377efab800)
+12-08 02:04:43.883  1965  2059 D ConnectivityService: handleLingerComplete for NetworkAgentInfo [MOBILE (LTE) - 100]
+12-08 02:04:43.194  2092  2357 I chatty  : uid=10017(com.android.systemui) RenderThread identical 1 line
+12-08 02:04:43.224  2092  2357 D EGL_emulation: eglMakeCurrent: 0x7d376f85c820: ver 3 0 (tinfo 0x7d377efab800)
+12-08 02:04:44.164  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@a882848)
+12-08 02:04:44.164  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@a882848)
+12-08 02:04:44.366  3379  3397 I oid.documentsu: Waiting for a blocking GC ProfileSaver
+12-08 02:04:44.491  3421  3435 I com.android.mt: Waiting for a blocking GC ProfileSaver
+12-08 02:04:44.986  1965  2083 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-08 02:04:45.164  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@7ef46e1)
+12-08 02:04:45.164  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@7ef46e1)
+12-08 02:04:45.264  2919  2956 D InitAlarmsService: Clearing and rescheduling alarms.
+12-08 02:04:46.164  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@b7fec06)
+12-08 02:04:46.164  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@b7fec06)
+12-08 02:04:46.800  1918  2689 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-08 02:04:46.800  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:46.821  3480  3480 D         : HostConnection::get() New Host Connection established 0x718af162ee40, tid 3480
+12-08 02:04:47.116  3482  3482 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-08 02:04:47.118  3482  3482 I app_process: RelocateImage: /system/bin/patchoat --input-image-location=/system/framework/boot.art --output-image-directory=/data/local/tmp/dalvik-cache/x86_64 --instruction-set=x86_64 --base-offset-delta=-14241792
+12-08 02:04:47.164  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@20582c7)
+12-08 02:04:47.165  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@20582c7)
+12-08 02:04:47.172  3453  3486 D ProfileInstaller: Installing profile for com.twtrubiks.quietptt
+12-08 02:04:47.310  3482  3482 W app_process: Unexpected CPU variant for X86 using defaults: x86_64
+12-08 02:04:47.311  3482  3482 I app_process: The ClassLoaderContext is a special shared library.
+12-08 02:04:47.312  3482  3482 I app_process: The ClassLoaderContext is a special shared library.
+12-08 02:04:47.325  3482  3482 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 02:04:47.329  1965  1965 V SettingsProvider: Notifying for 0: content://settings/secure/accessibility_enabled
+12-08 02:04:48.164  1965  2319 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@c1ec292)
+12-08 02:04:48.165  1965  1979 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@c1ec292)
+12-08 02:04:48.360  3482  3482 W AccessibilityNodeInfoDumper: Fetch time: 4ms
+12-08 02:04:48.360  1965  2089 W WindowManager: removeWindowToken: Attempted to remove non-existing token: android.os.Binder@71b80f4
+12-08 02:04:48.367  1965  1965 V SettingsProvider: Notifying for 0: content://settings/secure/accessibility_enabled
+12-08 02:04:48.371  3482  3482 D AndroidRuntime: Shutting down VM
+12-08 02:04:48.393  3453  3458 I rubiks.quietpt: Compiler allocated 4MB to compile m1 qo0.l(int)
+12-08 02:04:48.446  1965  3420 I ActivityManager: Force stopping com.twtrubiks.quietptt appid=10067 user=0: from pid 3501
+12-08 02:04:48.446  1965  3420 I ActivityManager: Killing 3453:com.twtrubiks.quietptt/u0a67 (adj 0): stop com.twtrubiks.quietptt
+12-08 02:04:48.447  1965  3420 W ActivityManager: Force removing ActivityRecord{5f0f582 u0 com.twtrubiks.quietptt/.MainActivity t7}: app died, no saved state
+12-08 02:04:48.448  1965  1983 W libprocessgroup: kill(-3453, 9) failed: No such process
+12-08 02:04:48.464  2200  2200 D CarrierSvcBindHelper: No carrier app for: 0
+12-08 02:04:48.486  1919  1919 I Zygote  : Process 3453 exited due to signal (9)
+12-08 02:04:48.489  1965  1988 W ActivityManager: setHasOverlayUi called on unknown pid: 3453
+12-08 02:04:48.491  1965  1983 W libprocessgroup: kill(-3453, 9) failed: No such process
+12-08 02:04:48.491  1965  1983 I libprocessgroup: Successfully killed process cgroup uid 10067 pid 3453 in 43ms
+12-08 02:04:48.493  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:48.494  1564  1610 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-08 02:04:48.497  1564  1564 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
