@@ -93,7 +93,7 @@ tools/capture        對真的 PTT 抓畫面、跑 e2e
 
 - Gradle 根目錄就是 repo 根目錄；三個 module：`:core`、`:app`、`:tools:capture`
 - applicationId / namespace `com.twtrubiks.quietptt`：**不要改**，一變手機會當成另一個 App（`scripts/ci/record.sh` 也依賴它）
-- **minSdk 28**，compileSdk 37，targetSdk 36，Java / Kotlin target 17。依賴版本集中在 `gradle/libs.versions.toml`；
+- **minSdk 28**，compileSdk 37.1，targetSdk 36，Java / Kotlin target 17。依賴版本集中在 `gradle/libs.versions.toml`；
   build 報版本相容問題時以錯誤訊息為準調整
 - AGP 9.x 用 built-in Kotlin：app **不要**套 `org.jetbrains.kotlin.android`；core 與 tools 套 `org.jetbrains.kotlin.jvm`；
   Compose 套 `org.jetbrains.kotlin.plugin.compose`

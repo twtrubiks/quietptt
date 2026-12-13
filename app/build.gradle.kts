@@ -10,8 +10,10 @@ plugins {
 
 android {
     namespace = "com.twtrubiks.quietptt"
-    // AndroidX（core 1.19、Compose 1.12、lifecycle 2.11）與 okhttp-android 5.5 都要求 compileSdk 37；targetSdk 維持 36（執行時的行為不變）
-    compileSdk = 37
+    // Compose 1.13 要求 compileSdk 37.1 以上（AndroidX core 1.19、lifecycle 2.11、okhttp-android 5.5 要求 37）；targetSdk 維持 36（執行時的行為不變）
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.twtrubiks.quietptt"

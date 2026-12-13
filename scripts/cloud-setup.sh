@@ -28,8 +28,8 @@ install_sdk() {
 
   local sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
   yes | "$sdkmanager" --licenses >/dev/null || true
-  # compileSdk 36（app/build.gradle.kts）。少了的 platform AGP 會自己從 dl.google.com 補
-  "$sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+  # compileSdk 37.1（app/build.gradle.kts）。少了的 platform AGP 會自己從 dl.google.com 補
+  "$sdkmanager" --install "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
 }
 
 # 不能寫成 if (install_sdk)：在 if 條件裡 set -e 會失效
