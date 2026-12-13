@@ -1,6 +1,7 @@
 # QuietPTT
 
-安靜的 PTT Android 客戶端：沒有廣告、沒有遙測、不在背景做事、對外只連 ptt.cc。
+安靜的 PTT Android 客戶端：沒有廣告、沒有遙測、不在背景做事、對外只連 ptt.cc
+（唯一的例外：使用者自己填了 Claude API key、在文章頁按了「AI 摘要」時，把那一篇送到 api.anthropic.com）。
 Kotlin + Jetpack Compose 原生 App，在 claude.ai/code 雲端 session 開發。
 雲端 VM 沒有模擬器，模擬器操作與錄影交給 GitHub Actions（`.github/workflows/record.yml`）。
 
@@ -25,6 +26,7 @@ Kotlin + Jetpack Compose 原生 App，在 claude.ai/code 雲端 session 開發�
 - 首頁五個分頁：我的最愛、分組討論、即時熱門、私人信件（讀、寫、回，新信提醒）、我
 - 看板：列文章、載入更早的、重整、搜尋、發文（草稿、預設內文、預設簽名檔、沒選分類提醒）、長按選單
 - 文章：照 BePTT 排版、推文、回文、分享、查詢作者、文章資訊；自己的文章可編輯、改標題、刪除
+- AI 摘要：使用者自己填 Claude API key，文章頁按了才把那一篇（含推文）送給 Claude 寫摘要；模型與 effort 可以選
 - 搜尋看板、加入我的最愛、查詢網友
 - 水球：收（畫面上面跳提醒）、丟、對話頁（紀錄只在記憶體）；呼叫器（設定頁看、切換）。照原始碼與 BePTT 寫的，沒有真機畫面
 - 終端畫面：認不出來的畫面都退到這裡
@@ -36,7 +38,8 @@ Kotlin + Jetpack Compose 原生 App，在 claude.ai/code 雲端 session 開發�
 
 ### 不做（這個 App 的定義，不是待辦）
 
-- 廣告、任何第三方 SDK（Firebase、Analytics、Crashlytics、推播、Remote Config、A/B test）、自家後端
+- 廣告、任何第三方 SDK（Firebase、Analytics、Crashlytics、推播、Remote Config、A/B test；Claude 也是直接打 REST，不帶 SDK）、自家後端
+- 內建的 API key、自動或背景的 AI 功能（摘要只在使用者按了那一篇時做）
 - 背景工作：前景服務、wakelock、WorkManager、開機自啟、定期查信、要求忽略電池最佳化
 - 任何 INTERNET 以外的權限
 - 預先載入圖片、自動載入圖片（只在按了「開啟圖片」之後抓那一張）、自動播放影片
@@ -56,6 +59,7 @@ core（純 Kotlin，沒有 Android）
   ptt/ScreenParser   Screen → Page
   terminal/Terminal  bytes → Screen（vt100 跳脫序列、Big5-UAO；不可變的快照）
   transport/         Transport 介面：SshTransport（JSch）、WebSocketTransport（OkHttp）
+  summary/           ClaudeClient：文章摘要（OkHttp 打 Messages API、讀串流）；跟 PTT 的連線無關
   record/            錄影格式、遮帳號與 IP、時間量測：tools/capture 寫、測試讀；App 用不到
 tools/capture        對真的 PTT 抓畫面、跑 e2e
 ```
@@ -79,7 +83,8 @@ tools/capture        對真的 PTT 抓畫面、跑 e2e
 - 沒有前景服務、wakelock、WorkManager、BroadcastReceiver、ContentProvider；不要求忽略電池最佳化、不開 `largeHeap`
 - 圖片按了「開啟圖片」才抓那一張（最多 20 MB、長邊 2048 縮小解碼）；其他連結交給外部瀏覽器
 - 啟動不初始化任何東西；不打包字型，APK 目標 10 MB 以內
-- `allowBackup="false"`：本機只有加密過的帳密、設定、搜尋紀錄、發文草稿（水球不存）
+- AI 摘要按了才送那一篇；沒填 API key 就不會連 ptt.cc 以外的地方。摘要不存
+- `allowBackup="false"`：本機只有加密過的帳密與 Claude API key、設定、搜尋紀錄、發文草稿（水球不存）
 - 守門：`CleanManifestTest`（權限只有 `INTERNET`、沒有 service／receiver／provider）、
   `checkCleanDependencies`（release 依賴樹出現 `forbiddenGroups` 就不給 build）。
   新加依賴前先 `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` 看它拖進什麼
@@ -103,7 +108,7 @@ tools/capture        對真的 PTT 抓畫面、跑 e2e
   錯誤訊息常是 `Plugin [id: '...'] was not found`、`Could not resolve ...`，加 `--info` 才看得到 429。先重跑，不要改版本
 - **VM 走 WebSocket 連得到真的 PTT**（`wss://ws.ptt.cc/bbs`，經過 VM 的 proxy；JVM 的 proxy 設定在 `JAVA_TOOL_OPTIONS`）；SSH 的 22 埠被擋，guest 被站方關了
 - 帳密**不要請使用者貼進對話**：請他在雲端環境設定加 `PTT_ID`、`PTT_PASSWORD` 環境變數，用 `tools/capture --ws` 的 `:login` 登入，不印、不寫進檔案
-- 對真的 PTT **只看不寫**（不發文、不推文、不寄信）。測試仍然靠 MockWebServer 與 fixture，不連真的 PTT
+- 對真的 PTT **只看不寫**（不發文、不推文、不寄信）。測試仍然靠 MockWebServer 與 fixture，不連真的 PTT、不連真的 Claude API
 - `gh pr`／`gh issue` 不能用（GraphQL 被擋），改用 `gh api` 打 REST
 
 ## 驗證（每次 push 前）

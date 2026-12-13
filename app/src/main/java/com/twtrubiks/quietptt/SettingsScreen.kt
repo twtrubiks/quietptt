@@ -40,11 +40,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.twtrubiks.quietptt.core.ptt.PagerMode
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.SignatureFile
+import com.twtrubiks.quietptt.core.summary.SummaryEffort
+import com.twtrubiks.quietptt.core.summary.SummaryModel
 
 /**
  * 設定：一列一個項目（標題、下面一行灰色的說明），分成「外觀」「連線與登入」「發文」「水球」「資料」「帳號」「關於」七段。
@@ -69,6 +72,7 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
     val signatureLoading = remember(session) { Action() }
     var signatureFiles by remember(session) { mutableStateOf<List<SignatureFile>?>(null) }
     var confirmForget by rememberSaveable { mutableStateOf(false) }
+    var editingClaudeKey by rememberSaveable { mutableStateOf(false) }
     // PTT 上的呼叫器：第一次打開「呼叫器」才讀，讀到的留到離開設定頁（或換了連線）
     var choosingPager by rememberSaveable { mutableStateOf(false) }
     val pagerAction = remember(session) { Action() }
@@ -161,6 +165,25 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
                 "notify_water_balls_switch", container.notifyWaterBalls.value, container.notifyWaterBalls::set,
             )
 
+            SectionHeader("AI 摘要")
+            SettingRow(
+                "Claude API key",
+                if (container.claudeKey.present) "文章頁「⋮」的「AI 摘要」按了才把那篇文章送給 Anthropic；費用算在這把 key" else "填了文章頁「⋮」才有「AI 摘要」；沒填就不會連 Anthropic",
+                "claude_key_row",
+                value = if (container.claudeKey.present) "已設定" else "沒有設",
+                onClick = { editingClaudeKey = true },
+            )
+            ChoiceRow(
+                "摘要用的模型", "越大的越仔細，也越貴、越慢", "summary_model",
+                SummaryModel.entries, container.summaryModel.value, { "${it.label}（${it.note}）" }, container.summaryModel::set,
+                shortLabel = { it.label },
+            )
+            ChoiceRow(
+                "思考程度（effort）", "模型花多少力氣想；越高越久、越貴", "summary_effort",
+                SummaryEffort.entries, container.summaryEffort.value, { "${it.label}（${it.note}）" }, container.summaryEffort::set,
+                shortLabel = { it.label },
+            )
+
             SectionHeader("資料")
             SettingRow(
                 "清除搜尋紀錄",
@@ -181,7 +204,7 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
             )
 
             SectionHeader("關於")
-            SettingRow("QuietPTT $version", "沒有廣告、沒有遙測、不在背景做事，對外只連 ptt.cc", "about_version")
+            SettingRow("QuietPTT $version", "沒有廣告、沒有遙測、不在背景做事；只連 ptt.cc，自己填了 API key 用「AI 摘要」時才連 Anthropic", "about_version")
             SettingRow("GitHub 原始碼", GITHUB_URL.removePrefix("https://"), "about_github", onClick = { open(GITHUB_URL) })
             SettingRow("問題回報、建議", "$GITHUB_URL/issues".removePrefix("https://"), "about_issues", onClick = { open("$GITHUB_URL/issues") })
         }
@@ -195,6 +218,19 @@ fun SettingsScreen(account: String?, session: Session?, onBack: () -> Unit, onLo
                 editingTemplate = false
             },
             onDismiss = { editingTemplate = false },
+        )
+    }
+    if (editingClaudeKey) {
+        ClaudeKeyDialog(
+            present = container.claudeKey.present,
+            onSave = {
+                if (container.claudeKey.save(it)) editingClaudeKey = false else context.toast("存不進去（KeyStore 出問題）")
+            },
+            onClear = {
+                container.claudeKey.clear()
+                editingClaudeKey = false
+            },
+            onDismiss = { editingClaudeKey = false },
         )
     }
     if (editingFooter) {
@@ -410,6 +446,52 @@ private fun BodyTemplateDialog(initial: String, onSave: (String) -> Unit, onDism
         },
         confirmButton = { TextButton(onClick = { onSave(text) }, modifier = Modifier.testTag("body_template_save")) { Text("儲存") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/**
+ * 填 Claude API key 的對話框：一格密碼式的輸入框（打的字不顯示；已經存著的那把不帶出來），下面說明什麼時候會送什麼出去。
+ * 格式不對（[claudeKeyProblem]）時說原因、「儲存」按不下去。已經存著一把（[present]）的話多一顆「清除」：清掉就沒有「AI 摘要」。
+ */
+@Composable
+private fun ClaudeKeyDialog(present: Boolean, onSave: (String) -> Unit, onClear: () -> Unit, onDismiss: () -> Unit) {
+    // 不用 rememberSaveable：key 不放進 Activity 的存檔
+    var text by remember { mutableStateOf("") }
+    val problem = claudeKeyProblem(text)
+    AlertDialog(
+        modifier = DialogTestTags,
+        onDismissRequest = onDismiss,
+        title = { Text("Claude API key") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    placeholder = { Text(if (present) "已設定；要換就貼新的" else "sk-ant-…") },
+                    isError = text.isNotBlank() && problem != null,
+                    supportingText = { if (text.isNotBlank() && problem != null) Text(problem) },
+                    modifier = Modifier.fillMaxWidth().testTag("claude_key"),
+                )
+                Text(
+                    "在 console.anthropic.com 申請。只有在文章頁按了「AI 摘要」時，才把那一篇的文章與推文送到 api.anthropic.com 寫摘要，" +
+                        "費用算在這把 key 上；其他時候不會連。key 加密後只存在這支手機",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text) }, enabled = problem == null, modifier = Modifier.testTag("claude_key_save")) { Text("儲存") }
+        },
+        dismissButton = {
+            Row {
+                if (present) TextButton(onClick = onClear, modifier = Modifier.testTag("claude_key_clear")) { Text("清除") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
     )
 }
 

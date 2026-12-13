@@ -2,6 +2,9 @@ package com.twtrubiks.quietptt
 
 import android.app.Application
 import android.content.Context
+import com.twtrubiks.quietptt.core.summary.ClaudeClient
+import com.twtrubiks.quietptt.core.summary.SummaryEffort
+import com.twtrubiks.quietptt.core.summary.SummaryModel
 import com.twtrubiks.quietptt.core.transport.SshTransport
 import com.twtrubiks.quietptt.core.transport.Transport
 import com.twtrubiks.quietptt.core.transport.WebSocketTransport
@@ -27,7 +30,7 @@ class QuietPttApplication : Application() {
 
 val Context.container: AppContainer get() = (applicationContext as QuietPttApplication).container
 
-/** 整個 App 共用的東西：設定、帳密、搜尋紀錄、連線。 */
+/** 整個 App 共用的東西：設定、帳密、搜尋紀錄、連線、AI 摘要的 API key。 */
 class AppContainer(context: Context) {
     private val settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -94,7 +97,19 @@ class AppContainer(context: Context) {
     /** 看板上次列過的文章，只在記憶體（再進同一個板先列這份，見 [BoardScreen]）。第一次進板才建。 */
     val boardLists by lazy { BoardLists() }
 
-    /** WebSocket 連線、文章裡「開啟圖片」用；`pingInterval` 保持預設 0，不送 ping。選 WebSocket 或第一次開圖時才建。 */
+    /** 使用者自己的 Claude API key（加密），另一份 SharedPreferences（不備份、不隨換機傳輸）。第一次開文章頁或設定才讀。 */
+    val claudeKey by lazy { ClaudeKey(context.getSharedPreferences("claude", Context.MODE_PRIVATE)) }
+
+    /** 「AI 摘要」用哪個模型，預設 Sonnet。 */
+    val summaryModel = EnumSetting(settings, "summary_model", SummaryModel.entries, SummaryModel.SONNET)
+
+    /** 「AI 摘要」的模型花多少力氣想，預設中。 */
+    val summaryEffort = EnumSetting(settings, "summary_effort", SummaryEffort.entries, SummaryEffort.MEDIUM)
+
+    /** 文章頁「AI 摘要」叫 Claude 用；按了「AI 摘要」才建、才連 api.anthropic.com。 */
+    val claude by lazy { ClaudeClient(http) }
+
+    /** WebSocket 連線、文章裡「開啟圖片」、「AI 摘要」用；`pingInterval` 保持預設 0，不送 ping。選 WebSocket 或第一次開圖時才建。 */
     val http: OkHttpClient by lazy { OkHttpClient() }
 
     /** 收資料、解析畫面都在 Default，不在主執行緒。 */

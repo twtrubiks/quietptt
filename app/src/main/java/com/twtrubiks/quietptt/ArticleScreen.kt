@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -122,6 +123,8 @@ import kotlinx.coroutines.Dispatchers
  * - 點一則推文：突顯同一個人的推文（BePTT 的「突顯同作者推文」：那個人的每一則換底色，工具列上面一條「關閉」），再點他的一則取消、點別人的換人；
  *   長按跳出選單：複製內容、複製代號、查詢這個使用者（[UserInfoDialog]）
  * - 本文可以長按選字複製（[SelectionContainer]；推文的長按是選單，不在選取裡）；「⋮」裡「複製全文」把整篇（含標頭與推文）放進剪貼簿
+ * - 「⋮」的「AI 摘要」（設定頁填了 Claude API key 才有這一項，[ClaudeKey]）：按了才把整篇讀完、送給 Claude 寫摘要
+ *   （[SummaryJob]、[SummaryDialog]）；摘要只留在這一頁，離開文章就丟
  * - 「⋮」前四項跟看板長按的選單一樣：「查詢作者資料」（[UserInfoDialog]，查標頭的作者代號）、「查詢文章資訊」（[ArticleInfoDialog]：
  *   按左鍵退回列表按 `Q`，之後往下讀自己走回文章）、「尋找同作者文章」「尋找同標題文章」（[sameAuthor]、[sameTitle]：
  *   用標頭的作者、標題搜（[onSearch]），文章這層換成搜尋結果；這篇就是從同一個搜尋的結果點進來的話不能按）。
@@ -376,6 +379,24 @@ fun ArticleScreen(
     }
     LaunchedEffect(copying.error) { copying.error?.let { context.toast("複製失敗：$it") } }
 
+    // 「AI 摘要」：這篇的摘要留到離開文章；離開時還在等模型就停掉
+    val summary = remember(session, key) { SummaryJob() }
+    DisposableEffect(summary) { onDispose { summary.cancel() } }
+
+    /** 開始（或重做）摘要：整篇還沒讀完就先讀完（[Session.wholeArticle]），讀完的整篇順便放上畫面。 */
+    fun startSummary() {
+        val now = text ?: return
+        summary.start(context.container, board, now) {
+            session.wholeArticle(board, article, search).also { text = it }
+        }
+    }
+
+    /** 「⋮」的「AI 摘要」：打開對話框；做完的直接看，還沒做（或上次失敗）就開始。 */
+    fun openSummary() {
+        summary.open = true
+        if (summary.phase == SummaryPhase.IDLE || summary.phase == SummaryPhase.FAILED) startSummary()
+    }
+
     fun changeTitle(newTitle: String) {
         val index = (article as? ArticleRef.Numbered)?.index ?: return
         editing.launch(context.container) {
@@ -466,6 +487,8 @@ fun ArticleScreen(
                         author?.let { onMail(it, title?.let(::replyTitle) ?: "") }
                     }),
                     MenuItem("複製全文", "copy_all", enabled = current != null && !copying.active, onClick = ::copyAll),
+                    // 沒填 API key 就沒有這一項
+                    if (context.container.claudeKey.present) MenuItem("AI 摘要", "ai_summary", enabled = current != null, onClick = ::openSummary) else null,
                     MenuItem("文章字級", "text_size", onClick = { textSizeOpen = true }),
                     if (mine) MenuItem("編輯文章", "edit_article", enabled = !busy, onClick = onEdit) else null,
                     if (mine) MenuItem("修改標題", "edit_title", enabled = !busy, onClick = { titleOpen = true }) else null,
@@ -619,6 +642,9 @@ fun ArticleScreen(
             onDismiss = { textSizeOpen = false },
             tag = "text_size",
         )
+    }
+    if (summary.open) {
+        SummaryDialog(summary, onRestart = ::startSummary, onCopy = ::copy, onDismiss = { summary.open = false })
     }
     if (titleOpen) {
         TitleDialog(

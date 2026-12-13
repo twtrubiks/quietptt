@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 唯一的權限：連 ptt.cc。CleanManifestTest 會確認這裡只有這一個，也沒有 service、receiver -->
+    <!-- 唯一的權限：連 ptt.cc（使用者自己填了 API key、按了「AI 摘要」時連 api.anthropic.com）。CleanManifestTest 會確認這裡只有這一個，也沒有 service、receiver -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- allowBackup 關著：唯一的本機資料是加密過的帳密，金鑰在這台手機的 KeyStore 裡，備份出去也沒用；
+    <!-- allowBackup 關著：本機的帳密與 API key 都加密過，金鑰在這台手機的 KeyStore 裡，備份出去也沒用；
          我的最愛、文章都在 PTT 上。dataExtractionRules 是給 Android 12 以上換手機的直接傳輸，一樣不帶帳號 -->
     <application
         android:name=".QuietPttApplication"
