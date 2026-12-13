@@ -169,7 +169,7 @@ object ScreenParser {
         id.takeIf { it.isNotBlank() }?.let { Regex("""(?<![A-Za-z0-9])${Regex.escape(it.trim())}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE) }
 
     /**
-     * 最下面一列是不是別人丟來的水球（pttbbs `show_call_in`：`outmsg` 在最下面一列畫亮黃字青底的「★代號」、接白字紫底的「 內容 」）：
+     * 最下面一列是不是別人丟來的水球（pttbbs `format_write_alert`：`outmsg` 在最下面一列畫亮黃字青底的「★代號」、接白字紫底的「 內容 」）：
      * 第 0 欄是「★」、有底色（文章列表置底文的「★」不在第 0 欄，也沒有底色），後面是代號、一個空白、內容。不是就回 null。
      * **照原始碼寫的，沒有真機畫面**。
      */
@@ -182,7 +182,7 @@ object ScreenParser {
     }
 
     /**
-     * 最下面一列的水球是不是小主人丟給小天使的（pttbbs `format_msg`：`MSGMODE_TOANGEL` 的「★代號」是亮白字青底，其他的是亮黃字青底）：
+     * 最下面一列的水球是不是小主人丟給小天使的（pttbbs `angel_wmsg_color`：`MSGMODE_TOANGEL` 的「★代號」是亮白字青底，其他的是亮黃字青底）：
      * 認第 0 欄「★」的前景是白色。不是水球回 false。**照原始碼寫的，沒有真機畫面**。
      */
     fun waterBallToAngel(screen: Screen): Boolean =

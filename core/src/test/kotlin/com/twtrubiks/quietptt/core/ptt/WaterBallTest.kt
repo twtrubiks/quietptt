@@ -143,7 +143,7 @@ class WaterBallTest {
 
     @Test
     fun aKeyTakenToDismissTheBallIsSentAgain() = runBlocking {
-        // PTT 畫完水球停下來等一個鍵（pttbbs `write_request_default` 的 `vkey()`）：那個鍵收掉水球、什麼都不畫
+        // PTT 畫完水球停下來等一個鍵（pttbbs `chat_on_write_deliver` 的 `vkey()`）：那個鍵收掉水球、什麼都不畫
         val typed = StringBuffer()
         val ptt = dismissing(typed, eat = 1)
         val session = connect(ptt)
@@ -158,7 +158,7 @@ class WaterBallTest {
 
     @Test
     fun aKeyThePageGotIsNotSentTwice() = runBlocking {
-        // 自己的呼叫器關閉、OFO 水球模式、編輯器裡：PTT 不等，鍵照樣給底下那一頁
+        // 自己的呼叫器關閉、編輯器裡：PTT 不等，鍵照樣給底下那一頁
         val typed = StringBuffer()
         val ptt = dismissing(typed, eat = 0)
         val session = connect(ptt)
@@ -373,7 +373,7 @@ class WaterBallTest {
     }
 
     /**
-     * 主選單上收水球的 PTT：接下來的 [eat] 個鍵拿去收掉水球、不畫任何東西（pttbbs `write_request_default`）；
+     * 主選單上收水球的 PTT：接下來的 [eat] 個鍵拿去收掉水球、不畫任何東西（pttbbs `chat_on_write_deliver`）；
      * 每收掉一顆就畫 [later] 的下一顆（同時來好幾顆時一次秀一顆）。其他的鍵記到 [typed]、換成休閒聊天區（有回東西）。
      */
     private fun dismissing(typed: StringBuffer, eat: Int, later: List<ByteArray> = emptyList()): FakePtt {
@@ -567,7 +567,7 @@ class WaterBallTest {
             return lines.mapIndexed { i, line -> if (i == cursor) ">" + line.drop(1) else line }.joinToString("\n")
         }
 
-        /** PTT 畫水球的那段：游標移到最下面一列、清掉，亮黃字青底的「★代號」、白字紫底的「 內容 」（pttbbs `show_call_in`）。 */
+        /** PTT 畫水球的那段：游標移到最下面一列、清掉，亮黃字青底的「★代號」、白字紫底的「 內容 」（pttbbs `format_write_alert`）。 */
         fun ballBytes(from: String, text: String, color: Int = 33): ByteArray =
             Big5Uao.encode("\u001b[24;1H\u001b[K\u001b[1;$color;46m★$from\u001b[37;45m $text \u001b[m")
 

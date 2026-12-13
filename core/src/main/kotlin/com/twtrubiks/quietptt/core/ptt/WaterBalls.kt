@@ -18,7 +18,7 @@ internal fun firstKey(text: String): String {
 }
 
 /**
- * 水球是 PTT 隨時畫在最下面一列的（pttbbs `write_request` → `show_call_in`：不管現在在哪一頁，直接蓋掉那列的進度列、說明列），
+ * 水球是 PTT 隨時畫在最下面一列的（pttbbs `chat_on_write_deliver` → `format_write_alert`：不管現在在哪一頁，直接蓋掉那列的進度列、說明列），
  * 蓋著的時候 [ScreenParser] 會認不出那一頁。這裡把每個畫面先過一次（[pass]）：
  * 最下面一列是水球（[ScreenParser.waterBall]）就換回被蓋掉之前的那一列，再交給後面認；水球第一次出現時回傳它。
  *

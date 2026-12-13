@@ -104,7 +104,7 @@ class Session(
 
     /**
      * 收到新的水球之後還沒送過鍵（收資料的那段設、[send] 清）：PTT 畫完水球可能停下來等一個鍵，等到的那個鍵只拿來收掉水球、不給底下那一頁
-     * （pttbbs `wmsg.c` 的 `write_request_default` 畫完水球叫 `vkey()`：自己的呼叫器不是關閉、不在編輯器裡、沒開 OFO 水球模式的時候）。
+     * （pttbbs `chat.c` 的 `chat_on_write_deliver` 畫完水球叫 `vkey()`：`can_pop_wmsg_ui` 過了才等，自己的呼叫器不是關閉、不在編輯器、聊天、發呆這幾種狀態裡的時候）。
      * 停下來等跟不等，PTT 送來的畫面一模一樣，所以 [send] 下一次送鍵先只送第一個鍵試試（[sendPastWaterBall]）。
      */
     @Volatile private var waterBallWaiting = false
@@ -1954,11 +1954,12 @@ class Session(
      *    答 n（不替使用者改呼叫器）；之後沒有問內容就是沒丟（[WaterBallResult.PAGER_OFF]）
      * 3. 第 0 列「丟代號:」：先對代號（對不上就 Ctrl-C 取消、報錯，不丟給別人），打內容 Enter
      * 4. 第 0 列「丟代號: 內容 [Y/n]: 」：答 y
-     * 5. 結果畫在最下面一列（pttbbs `wmsg.c`）：「訊息砸過去了」「再補上一粒」「對方拒收了」「對方不行了」「沒打中」，或任意鍵的「對方已落跑了(不在站上)」（按掉）。
+     * 5. 結果畫在最下面一列（pttbbs `chat.c` 的 `my_write`、`chat_write_deliver`）：「訊息砸過去了」「對方拒收了」「對方不行了」「沒打中」，或任意鍵的「對方已不在站上了。」（按掉）。
+     *    「再補上一粒」「對方已落跑了(不在站上)」現在的原始碼沒有，線上的版本不一定一樣，也認。
      *    名單重畫會把它蓋掉，所以從答 y 起每個畫面的最下面一列都看；什麼都沒看到、已經回到名單就當成丟出去了（[WaterBallResult.PROBABLY_SENT]）。
      *    答 y 之後出錯（等不到、畫面不對）回 [WaterBallResult.UNKNOWN]，不丟例外：可能已經丟出去了，呼叫的人不要自動再丟
      *
-     * 對方同時登入好幾個：名單上每個連線一列，`my_write` 只認 `search_ulist_userid` 找到的那一個，按到別列它說「對方已落跑了」
+     * 對方同時登入好幾個：名單上每個連線一列，`my_write` 只認 `search_ulist_userid` 找到的那一個的 PTT，按到別列它說「對方已落跑了」（現在的原始碼 `search_ulist_userid_pid` 照那一列的連線找，不會這樣）
      * （自己收過水球時是打完內容才說，不問要不要丟）。所以說落跑就按掉、換名單上同一個代號的下一列再丟，最多 [USER_LIST_SAME_ID_ROWS] 列；
      * 都說落跑才是 [WaterBallResult.OFFLINE]。跳出認不得的任意鍵訊息把 PTT 的話丟出來。
      * [id] 是這次連線最後一個丟水球來的人：不走名單，先在主選單用 Ctrl-R 回他（[replyToLastWaterBall]，快，隱身的人也回得了）；
@@ -1983,7 +1984,7 @@ class Session(
             val replied = try {
                 replyToLastWaterBall(target, message)
             } catch (_: UnexpectedScreenException) {
-                null // 還沒答要丟就認不得畫面（例如一對一水球模式）：沒丟，照名單的走法
+                null // 還沒答要丟就認不得畫面（例如蓋滿畫面的訊息視窗，pttbbs `chat_ui_write`）：沒丟，照名單的走法
             }
             if (replied != null && replied != WaterBallResult.OFFLINE) return@navigate replied
         }
@@ -2011,13 +2012,14 @@ class Session(
 
     /**
      * 用 Ctrl-R 回最後一顆水球（[target] 是最後丟水球來的人時先走這條；名單上找不到他時也走：隱身的人名單上看不到，卻丟得了水球給你）
-     * （pttbbs `wmsg_handle_ctrl_r_default`：照那顆水球記的連線找人，不看隱身）。在主選單按 Ctrl-R：
+     * （PTT 照那顆水球記的連線找人，不看隱身）。在主選單按 Ctrl-R：
      * 1. 沒反應：PTT 這次連線沒有收過水球，回不了（回 null）
      * 2. 最下面一列把那顆水球再畫一次（不算新的，見 [publish]），第 0 列問「訊息傳過去: 」；
      *    自己的呼叫器是拔掉或防水時先問要不要打開，同 [throwWaterBall] 答 n
      * 3. 打內容 Enter → 第 0 列「丟代號: 內容 [Y/n]: 」：代號是 [target] 才答 y；是別人（最後丟水球來的不是他）答 n、回 null
      * 4. 結果同 [throwWaterBall]；做完 PTT 把原來的畫面畫回來
-     * 只認一般的水球模式；設成一對一模式（`UF_WMSG_OFO`）的 Ctrl-R 是另一個畫面，認不出來就左鍵離開、報錯。
+     * 只認第 0 列問「訊息傳過去: 」的這種。pttbbs 現在的原始碼（`chat.c` 的 `chat_global_key_hook` → `chat_ui_write`）Ctrl-R 開的是蓋滿畫面的訊息視窗（上面一列對象的分頁、輸入列「丟代號: 」、打完直接送不再問、空行或 Ctrl-C 離開），App 不認這個畫面：
+     * 認不出來就 Ctrl-C、左鍵離開、報錯。
      */
     private suspend fun replyToLastWaterBall(target: String, message: String): WaterBallResult? {
         val main = goToMainMenu()
@@ -2082,11 +2084,11 @@ class Session(
         }
     }
 
-    /** 第 0 列在問回水球的內容：「訊息傳過去: 」（pttbbs `wmsg.c` 的 `PROMPT_TO`）。 */
+    /** 第 0 列在問回水球的內容：「訊息傳過去: 」（pttbbs 現在的原始碼沒有這個提示，見 [replyToLastWaterBall]）。 */
     private fun isReplyPrompt(screen: Screen): Boolean = screen.lines.first().trimStart().startsWith("訊息傳過去")
 
     /**
-     * 第 0 列在問回小天使、小主人的內容：「再問一次: 」「回答小主人: 」（pttbbs `wmsg.c` 的 `PROMPT_ANGEL_AGAIN`、`PROMPT_ANGEL_ANSWER`：
+     * 第 0 列在問回小天使、小主人的內容：「再問一次: 」「回答小主人: 」（pttbbs `angel.c` 的 `PROMPT_ANGEL_AGAIN`、`PROMPT_ANGEL_ANSWER`：
      * 最後那顆水球是小天使丟來的、小主人丟來的時候，Ctrl-R 問的是這個，不是「訊息傳過去: 」）。
      */
     private fun isAngelPrompt(screen: Screen): Boolean =
@@ -2124,7 +2126,7 @@ class Session(
             return bottoms.firstNotNullOfOrNull(::waterBallFailure) ?: WaterBallResult.UNKNOWN
         }
         return bottoms.firstNotNullOfOrNull(::waterBallFailure)
-            // 「訊息砸過去了! 」「再補上一粒! 」
+            // 「訊息砸過去了! 」；「再補上一粒! 」pttbbs 現在的原始碼沒有，照認
             ?: if (bottoms.any { it.contains("砸過去") || it.contains("再補上一粒") }) WaterBallResult.SENT else WaterBallResult.PROBABLY_SENT
     }
 
@@ -2136,7 +2138,7 @@ class Session(
 
     /** 最下面一列是不是丟不出去的訊息（pttbbs `my_write` 的 `outmsg`／`vmsg`）；不是回 null。 */
     private fun waterBallFailure(bottom: String): WaterBallResult? = when {
-        // 「糟糕! 對方已落跑了(不在站上)! 」；BePTT 還認「不在線上」
+        // 「對方已不在站上了。」「糟糕! 對方已落跑了(不在站上)! 」；BePTT 還認「不在線上」
         bottom.contains("落跑") || bottom.contains("不在站上") || bottom.contains("不在線上") -> WaterBallResult.OFFLINE
         // 「糟糕! 對方拒收了! 」（對方是拔掉、防水，或只收好友而你不是）；BePTT 還認「防水」
         bottom.contains("拒收") || bottom.contains("防水") -> WaterBallResult.REJECTED
