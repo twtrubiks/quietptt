@@ -3,30 +3,40 @@ package com.twtrubiks.quietptt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.twtrubiks.quietptt.core.ptt.ArticleText
+import com.twtrubiks.quietptt.core.summary.SummaryExchange
 import com.twtrubiks.quietptt.core.summary.SummaryModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -49,16 +59,32 @@ enum class SummaryPhase {
     FAILED,
 }
 
+/** 摘要之後追問的一題：[question] 是使用者問的，模型邊寫 [answer] 邊長，寫完 [done]。 */
+@Stable
+class SummaryAsk(val id: Int, val question: String) {
+    var answer by mutableStateOf("")
+        internal set
+
+    /** 回答寫到輸出上限被切斷。 */
+    var cutOff by mutableStateOf(false)
+        internal set
+    var done by mutableStateOf(false)
+        internal set
+}
+
 /**
  * 文章頁的「AI 摘要」：一篇文章一個，跟著文章頁（離開文章就丟，不存手機）。
  *
  * 按了才做：整篇還沒讀完就先讀完（[SummaryPhase.READING]），再把整篇的字送給 Claude（[SummaryPhase.WRITING]，
  * `ClaudeClient.summarize`），模型邊寫 [text] 邊長。在 App 的 scope 裡跑：讀整篇那段要把 PTT 的流程走完（翻到底、退回列表），
- * 中途不能斷；模型與 effort 用設定頁選的（`summaryModel`、`summaryEffort`）；送出去之後可以 [cancel]（「停止」、離開文章）。關掉對話框不會停，再打開看得到做完的。
+ * 中途不能斷；模型與 effort 用設定頁選的（`summaryModel`、`summaryEffort`）；送出去之後可以 [cancel]（「停止」、離開文章）。關掉摘要頁不會停，再打開看得到做完的。
+ *
+ * 摘要做完之後可以追問（[ask]）：對著送出去的那一份文章與摘要、前面問過的一起再送一次（`ClaudeClient.ask`），問答接在 [asks]。
+ * 追問不重讀文章；重新摘要（[start]）會把問答清掉。
  */
 @Stable
 class SummaryJob {
-    /** 對話框開著。 */
+    /** 摘要頁開著。 */
     var open by mutableStateOf(false)
     var phase by mutableStateOf(SummaryPhase.IDLE)
         private set
@@ -71,7 +97,7 @@ class SummaryJob {
     var lines by mutableIntStateOf(0)
         private set
 
-    /** 這次用哪個模型（按下時設定頁選的）。 */
+    /** 這次用哪個模型（按下時設定頁選的）；追問也用它。 */
     var model by mutableStateOf(SummaryModel.SONNET)
         private set
 
@@ -81,9 +107,28 @@ class SummaryJob {
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** 追問的問答，照問的順序；最後一個可能還在寫。沒答成的不留（問題放回 [question]）。 */
+    val asks = mutableStateListOf<SummaryAsk>()
+
+    /** 輸入框裡正在打的問題。 */
+    var question by mutableStateOf("")
+
+    /** 上一題沒答成的原因。 */
+    var askError by mutableStateOf<String?>(null)
+        private set
+
     val running: Boolean get() = phase == SummaryPhase.READING || phase == SummaryPhase.WRITING
 
+    /** 有一題模型還在答。 */
+    val asking: Boolean get() = asks.lastOrNull()?.done == false
+
     private var job: Job? = null
+    private var askJob: Job? = null
+    private var nextAsk = 0
+
+    /** 送給模型的那一份文章與它的看板：追問時原樣再送。 */
+    private var sent: ArticleText? = null
+    private var sentBoard = ""
 
     /**
      * 開始做（已經在做就不管）。[current] 是文章頁現在讀到的；不完整就叫 [readWhole] 把整篇讀完
@@ -91,6 +136,10 @@ class SummaryJob {
      */
     fun start(container: AppContainer, board: String, current: ArticleText, readWhole: suspend () -> ArticleText) {
         if (running) return
+        askJob?.cancel()
+        asks.clear()
+        askError = null
+        sent = null
         phase = SummaryPhase.READING
         text = ""
         note = null
@@ -111,6 +160,8 @@ class SummaryJob {
                     "文章太長，只摘要了前 ${whole.lastLine} 行".takeUnless { whole.complete },
                     "摘要太長，後面被切掉了".takeIf { summary.cutOff },
                 ).joinToString("；").ifEmpty { null }
+                sent = whole
+                sentBoard = board
                 phase = SummaryPhase.DONE
             } catch (e: CancellationException) {
                 phase = SummaryPhase.IDLE
@@ -122,68 +173,207 @@ class SummaryJob {
         }
     }
 
+    /**
+     * 把 [question] 送去問（摘要做完才能問；上一題還在答、沒打字就不管）。模型邊寫，[asks] 最後那一個的回答邊長。
+     * 沒答成（失敗、按了「停止」）那一題不留，問題放回輸入框。
+     */
+    fun ask(container: AppContainer) {
+        val whole = sent ?: return
+        val asked = question.trim()
+        if (phase != SummaryPhase.DONE || asking || asked.isEmpty()) return
+        val earlier = asks.map { SummaryExchange(it.question, it.answer) }
+        val summary = text
+        val ask = SummaryAsk(nextAsk++, asked)
+        asks += ask
+        question = ""
+        askError = null
+        // AppContainer.scope 沒有例外處理器：例外一律在這裡接住
+        askJob = container.scope.launch {
+            try {
+                val key = container.claudeKey.load() ?: throw IllegalStateException("讀不到 API key，請到設定重新填")
+                val answer = container.claude.ask(
+                    key, sentBoard, whole, summary, earlier, asked, model, container.summaryEffort.value,
+                ) { ask.answer = it }
+                ask.answer = answer.text
+                ask.cutOff = answer.cutOff
+                ask.done = true
+            } catch (e: CancellationException) {
+                giveBack(ask)
+                throw e
+            } catch (e: Exception) {
+                askError = e.message ?: e::class.simpleName
+                giveBack(ask)
+            }
+        }
+    }
+
+    /** 沒答成的那一題拿掉；輸入框還空著就把問題放回去，不用重打。 */
+    private fun giveBack(ask: SummaryAsk) {
+        if (asks.remove(ask) && question.isBlank()) question = ask.question
+    }
+
+    /** 正在答的那一題不要了（「停止」）。 */
+    fun cancelAsk() {
+        askJob?.cancel()
+    }
+
     /** 停下來（「停止」、離開文章）：正在讀整篇的話等那段讀完才停。 */
     fun cancel() {
         job?.cancel()
+        askJob?.cancel()
     }
 }
 
 /**
- * 「AI 摘要」的對話框：讀整篇、等模型時轉圈；模型開始寫就邊寫邊顯示（可以長按選字）；最下面一行小字說是誰寫的、依哪幾行。
- * 左下的按鈕照狀態：模型在寫是「停止」、做完是「重新摘要」與「複製」、失敗是「重試」。「關閉」只是收起來。
+ * 「AI 摘要」那一頁（蓋滿整個畫面的對話框，返回鍵或「←」收起來）：讀整篇、等模型時轉圈；模型開始寫就邊寫邊顯示；
+ * 摘要下面一行小字說是誰寫的、依哪幾行。字跟文章本文一樣大，跟著「文章字級」，可以長按選字。
+ * 右上的按鈕照狀態：模型在寫是「停止」、做完是「重新摘要」與「複製」、失敗是「重試」。
+ *
+ * 摘要做完之後最下面有一列輸入框與「問」：問這篇文章或摘要（[onAsk]），問答接在摘要下面往下長、自己捲到底；
+ * 模型在答時「問」變成「停止」。
  */
 @Composable
-fun SummaryDialog(job: SummaryJob, onRestart: () -> Unit, onCopy: (String) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        modifier = DialogTestTags,
+fun SummaryPage(job: SummaryJob, onRestart: () -> Unit, onAsk: () -> Unit, onCopy: (String) -> Unit, onDismiss: () -> Unit) {
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("AI 摘要") },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
-                val waiting = when {
-                    job.phase == SummaryPhase.READING -> "正在讀整篇文章…"
-                    job.phase == SummaryPhase.WRITING && job.text.isEmpty() -> "文章送出去了（${job.lines} 行），等 Claude 回應…"
-                    else -> null
-                }
-                if (waiting != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text(waiting)
+        // 蓋滿整個視窗；系統列與鍵盤的位置自己讓（safeDrawingPadding）
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(Modifier.fillMaxSize().then(DialogTestTags), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("summary_page")) {
+                AppBar("AI 摘要", onBack = onDismiss) {
+                    when {
+                        job.phase == SummaryPhase.WRITING ->
+                            TextButton(onClick = job::cancel, modifier = Modifier.testTag("summary_stop")) { Text("停止") }
+                        // 還在答追問時先不給重做：重做會把問答清掉
+                        job.phase == SummaryPhase.DONE && !job.asking -> {
+                            TextButton(onClick = onRestart, modifier = Modifier.testTag("summary_again")) { Text("重新摘要") }
+                            TextButton(onClick = { onCopy(job.text) }, modifier = Modifier.testTag("summary_copy")) { Text("複製") }
+                        }
+                        job.phase == SummaryPhase.FAILED || job.phase == SummaryPhase.IDLE ->
+                            TextButton(onClick = onRestart, modifier = Modifier.testTag("summary_retry")) {
+                                Text(if (job.phase == SummaryPhase.FAILED) "重試" else "開始摘要")
+                            }
+                        else -> {}
                     }
                 }
-                if (job.text.isNotEmpty()) {
-                    SelectionContainer { Text(job.text, modifier = Modifier.testTag("summary_text")) }
+                val scroll = rememberScrollState()
+                // 問了新的一題、回答變長：捲到最下面
+                val last = job.asks.lastOrNull()
+                LaunchedEffect(job.asks.size, last?.answer, job.askError) {
+                    if (last != null || job.askError != null) scroll.scrollTo(scroll.maxValue)
                 }
-                job.error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("summary_error"))
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(16.dp)) {
+                    ArticleTextScale { SummaryBody(job) }
                 }
-                job.note?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-                }
-                if (job.text.isNotEmpty()) {
-                    Text(
-                        "Claude ${job.model.label} 依按下時的 ${job.lines} 行寫的，可能有錯",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
+                if (job.phase == SummaryPhase.DONE) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = job.question,
+                            onValueChange = { job.question = it },
+                            placeholder = { Text("問這篇文章或摘要") },
+                            maxLines = 4,
+                            modifier = Modifier.weight(1f).testTag("summary_question"),
+                        )
+                        if (job.asking) {
+                            TextButton(onClick = job::cancelAsk, modifier = Modifier.testTag("summary_ask_stop")) { Text("停止") }
+                        } else {
+                            TextButton(onClick = onAsk, enabled = job.question.isNotBlank(), modifier = Modifier.testTag("summary_ask")) {
+                                Text("問")
+                            }
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("summary_close")) { Text("關閉") } },
-        dismissButton = {
-            when (job.phase) {
-                SummaryPhase.WRITING -> TextButton(onClick = job::cancel, modifier = Modifier.testTag("summary_stop")) { Text("停止") }
-                SummaryPhase.DONE -> Row {
-                    TextButton(onClick = onRestart, modifier = Modifier.testTag("summary_again")) { Text("重新摘要") }
-                    TextButton(onClick = { onCopy(job.text) }, modifier = Modifier.testTag("summary_copy")) { Text("複製") }
-                }
-                SummaryPhase.FAILED, SummaryPhase.IDLE -> TextButton(onClick = onRestart, modifier = Modifier.testTag("summary_retry")) {
-                    Text(if (job.phase == SummaryPhase.FAILED) "重試" else "開始摘要")
-                }
-                SummaryPhase.READING -> {}
+        }
+    }
+}
+
+/** 摘要頁中間會捲的那一段：等待的轉圈、摘要、失敗的原因、小字，下面接追問的問答。 */
+@Composable
+private fun SummaryBody(job: SummaryJob) {
+    val waiting = when {
+        job.phase == SummaryPhase.READING -> "正在讀整篇文章…"
+        job.phase == SummaryPhase.WRITING && job.text.isEmpty() -> "文章送出去了（${job.lines} 行），等 Claude 回應…"
+        job.phase == SummaryPhase.IDLE -> "還沒有摘要"
+        else -> null
+    }
+    if (waiting != null) Waiting(waiting, spinning = job.running)
+    if (job.text.isNotEmpty()) {
+        SelectionContainer {
+            Text(job.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("summary_text"))
+        }
+    }
+    job.error?.let {
+        Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("summary_error"))
+    }
+    job.note?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+    }
+    if (job.text.isNotEmpty()) {
+        Text(
+            "Claude ${job.model.label} 依按下時的 ${job.lines} 行寫的，可能有錯",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+    for (ask in job.asks) {
+        key(ask.id) { AskItem(ask) }
+    }
+    job.askError?.let {
+        Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp).testTag("summary_ask_error"))
+    }
+}
+
+/** 追問的一題：問題是靠右的泡泡，下面是模型的回答（還沒開始寫就轉圈）。 */
+@Composable
+private fun AskItem(ask: SummaryAsk) {
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.align(Alignment.End).widthIn(max = 300.dp),
+        ) {
+            SelectionContainer {
+                Text(
+                    ask.question,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).testTag("summary_asked"),
+                )
             }
-        },
-    )
+        }
+        Spacer(Modifier.size(8.dp))
+        if (ask.answer.isEmpty()) {
+            Waiting("等 Claude 回答…", spinning = true)
+        } else {
+            SelectionContainer {
+                Text(ask.answer, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("summary_answer"))
+            }
+        }
+        if (ask.cutOff) {
+            Text(
+                "回答太長，後面被切掉了",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+/** 一列「在等什麼」：[spinning] 時前面轉圈。 */
+@Composable
+private fun Waiting(label: String, spinning: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (spinning) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(label)
+    }
 }

@@ -26,7 +26,7 @@ Kotlin + Jetpack Compose 原生 App，在 claude.ai/code 雲端 session 開發�
 - 首頁五個分頁：我的最愛、分組討論、即時熱門、私人信件（讀、寫、回，新信提醒）、我
 - 看板：列文章、載入更早的、重整、搜尋、發文（草稿、預設內文、預設簽名檔、沒選分類提醒）、長按選單
 - 文章：照 BePTT 排版、推文、回文、分享、查詢作者、文章資訊；自己的文章可編輯、改標題、刪除
-- AI 摘要：使用者自己填 Claude API key，文章頁按了才把那一篇（含推文）送給 Claude 寫摘要；模型與 effort 可以選
+- AI 摘要：使用者自己填 Claude API key，文章頁按了才把那一篇（含推文）送給 Claude 寫摘要，做完可以接著問這篇文章；模型與 effort 可以選
 - 搜尋看板、加入我的最愛、查詢網友
 - 水球：收（畫面上面跳提醒）、丟、對話頁（紀錄只在記憶體）；呼叫器（設定頁看、切換）。照原始碼與 BePTT 寫的，沒有真機畫面
 - 終端畫面：認不出來的畫面都退到這裡
@@ -59,7 +59,7 @@ core（純 Kotlin，沒有 Android）
   ptt/ScreenParser   Screen → Page
   terminal/Terminal  bytes → Screen（vt100 跳脫序列、Big5-UAO；不可變的快照）
   transport/         Transport 介面：SshTransport（JSch）、WebSocketTransport（OkHttp）
-  summary/           ClaudeClient：文章摘要（OkHttp 打 Messages API、讀串流）；跟 PTT 的連線無關
+  summary/           ClaudeClient：文章摘要與追問（OkHttp 打 Messages API、讀串流）；跟 PTT 的連線無關
   record/            錄影格式、遮帳號與 IP、時間量測：tools/capture 寫、測試讀；App 用不到
 tools/capture        對真的 PTT 抓畫面、跑 e2e
 ```
@@ -83,7 +83,7 @@ tools/capture        對真的 PTT 抓畫面、跑 e2e
 - 沒有前景服務、wakelock、WorkManager、BroadcastReceiver、ContentProvider；不要求忽略電池最佳化、不開 `largeHeap`
 - 圖片按了「開啟圖片」才抓那一張（最多 20 MB、長邊 2048 縮小解碼）；其他連結交給外部瀏覽器
 - 啟動不初始化任何東西；不打包字型，APK 目標 10 MB 以內
-- AI 摘要按了才送那一篇；沒填 API key 就不會連 ptt.cc 以外的地方。摘要不存
+- AI 摘要按了才送那一篇（追問是送出問題時再送一次）；沒填 API key 就不會連 ptt.cc 以外的地方。摘要與問答不存
 - `allowBackup="false"`：本機只有加密過的帳密與 Claude API key、設定、搜尋紀錄、發文草稿（水球不存）
 - 守門：`CleanManifestTest`（權限只有 `INTERNET`、沒有 service／receiver／provider）、
   `checkCleanDependencies`（release 依賴樹出現 `forbiddenGroups` 就不給 build）。

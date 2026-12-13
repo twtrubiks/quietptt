@@ -9,7 +9,7 @@
   送出前用 CUP 一列一列定位、編成 Big5-UAO）。`received` 記下 App 送的每一個 frame（`Session.send` 一次一個 frame）
   - `WebSocketTransportTest`：Origin、binary frame 進出、一個字拆在兩個 frame、對方關掉時 `read` 回 null
 - `core/src/test/.../summary/ClaudeClientTest`：用 `mockwebserver3` 開的假 api.anthropic.com：送出去的請求（金鑰、模型、effort、整篇文章）、
-  串流回應接成摘要、被拒絕／中途斷掉／HTTP 錯誤各說成什麼、取消會關掉連線。不連真的 Claude API
+  串流回應接成摘要、追問時帶著文章（標成可以快取）、摘要與前面的問答、被拒絕／中途斷掉／HTTP 錯誤各說成什麼、取消會關掉連線。不連真的 Claude API
   - `SessionTest`：登入流程（提示疊在同一畫面、重複登入答 y 只答一次、密碼錯、過場畫面不按 Enter、斷線馬上失敗）與走到各頁按了哪些鍵、
     整篇文章一頁一頁翻（真機錄的 7 頁）。假 PTT 的畫面是真機錄的 fixture，按鍵反應照真機；每次回應都慢 300 ms（比 `QUIET_MS` 久），
     確定 Session 不會拿按鍵之前的畫面當答案

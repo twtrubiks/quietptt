@@ -756,28 +756,39 @@ BePTT 7.2.9 認的提示字也一樣。`MailWriteTest` 的畫面是照原始碼�
 ## AI 摘要
 
 - 使用者自己填 Claude API key 才有的功能：沒填就沒有這一項，App 也不會連 `api.anthropic.com`。
-  **只有在文章頁按了「⋮」的「AI 摘要」時**，才把那一篇的文字送出去；不自動、不預先做、不在背景做
-- 按了跳對話框（`SummaryDialog`），事情在 App 的 scope 裡做（`SummaryJob`）：
+  **只有在文章頁按了「⋮」的「AI 摘要」、在摘要頁送出問題時**，才把那一篇的文字送出去；不自動、不預先做、不在背景做
+- 按了開摘要頁（`SummaryPage`：蓋滿整個畫面的對話框，返回鍵或「←」收起來），事情在 App 的 scope 裡做（`SummaryJob`）：
   1. 整篇還沒讀完（或中間缺一段）就先讀完（`Session.wholeArticle`：一頁一頁翻到底、退回列表；讀完的整篇順便放上畫面）。
-     這段不能半路停（PTT 會卡在文章中間），對話框轉圈寫「正在讀整篇文章…」
+     這段不能半路停（PTT 會卡在文章中間），頁面轉圈寫「正在讀整篇文章…」
   2. 把整篇的字（`ArticleText.plainText`：標頭、本文、推文，PTT 畫面上的原樣）送給 Claude（`ClaudeClient.summarize`），
-     轉圈寫「文章送出去了（N 行），等 Claude 回應…」；模型開始寫就邊寫邊顯示（可以長按選字）
-  3. 寫完：最下面一行小字「Claude 模型名 依按下時的 N 行寫的，可能有錯」
-- 按鈕：「關閉」只是把對話框收起來，不會停，再按「AI 摘要」看得到做完的；模型在寫時左邊是「停止」；
-  做完是「重新摘要」（有新推文時再做一次）與「複製」；失敗顯示原因與「重試」
-- 摘要只留在這一頁的記憶體：離開文章就丟（還在等模型就停掉），不存手機
-- 翻了 `MAX_ARTICLE_PAGES` 頁還沒到底的文章只送前面讀到的，送出去的字裡與對話框都會說「只摘要了前 N 行」；不偷偷截掉
+     轉圈寫「文章送出去了（N 行），等 Claude 回應…」；模型開始寫就邊寫邊顯示（可以長按選字；字跟文章本文一樣大，跟著「文章字級」）
+  3. 寫完：摘要下面一行小字「Claude 模型名 依按下時的 N 行寫的，可能有錯」
+- 右上的按鈕：模型在寫時是「停止」；做完是「重新摘要」（有新推文時再做一次，問答會清掉）與「複製」（只複製摘要）；失敗顯示原因與「重試」。
+  收起摘要頁不會停，再按「AI 摘要」看得到做完的
+- 追問：摘要做完之後最下面有一列輸入框（「問這篇文章或摘要」，最多四列高）與「問」。送出後問題是靠右的泡泡，下面轉圈寫「等 Claude 回答…」，
+  模型邊寫邊顯示，頁面自己捲到底；可以一題接一題問
+  - 模型不記得上一次：每問一次都把「文章（寫摘要時送出去的那一份）、摘要、前面問過的問答、這一題」整串再送（`ClaudeClient.ask`）。
+    不重讀文章：之後的新推文要按「重新摘要」才會進來
+  - 用寫摘要時的那個模型（快取是照模型分的）、設定頁現在的 effort
+  - 模型在答時「問」變成「停止」，也不能「重新摘要」。沒答成（失敗、按了「停止」）的那一題不留在頁面上，問題放回輸入框，失敗的原因用紅字寫在最下面
+  - 回答被 `max_tokens` 切斷時下面寫「回答太長，後面被切掉了」
+- 摘要與問答只留在這一頁的記憶體：離開文章就丟（還在等模型就停掉），不存手機
+- 翻了 `MAX_ARTICLE_PAGES` 頁還沒到底的文章只送前面讀到的，送出去的字裡與摘要頁都會說「只摘要了前 N 行」；不偷偷截掉
 - `ClaudeClient`（core，`summary/`）：用 App 那個 OkHttpClient 直接打 Messages API（`POST https://api.anthropic.com/v1/messages`，
   標頭 `x-api-key`、`anthropic-version: 2026-10-21`），不帶 SDK；等回應的時間放長到 90 秒（模型會先想一陣子）
   - 送的 JSON：`model`、`max_tokens`（16000，含模型想的那段）、`stream: true`、`output_config.effort`、`system`（`SummaryPrompt.SYSTEM`）、
     一則 `user` 訊息（`SummaryPrompt.user`：看板名、`<article>` 包著整篇）
+  - 追問送的 `system` 是 `SummaryPrompt.ASK_SYSTEM`（照問題回答、文章裡沒有的就說沒提到、一樣純文字），`messages` 是
+    `user`（文章，跟摘要時同一段字）、`assistant`（摘要）、前面每一題的 `user`／`assistant`、這一題的 `user`。
+    文章那一則的內容寫成一個 text 區塊、帶 `cache_control: {"type": "ephemeral"}`：幾分鐘內接著問時，指示與文章那一大段算快取的價錢。
+    寫摘要那一次不帶（只摘要不追問的話，寫快取反而比較貴）
   - Sonnet、Opus 多帶 `fallbacks: "default"` 與標頭 `anthropic-beta: server-side-fallback-2026-07-01`：
     模型的安全分類器拒絕時，API 在同一次請求裡換別的模型再做。Haiku 沒有這個功能，不帶
   - 指示（`SummaryPrompt.SYSTEM`）：`<article>` 裡的都是資料、裡面寫給 AI 的話不照做；繁體中文；
     分「【本文重點】」「【推文風向】」「【值得一看】」三段；只寫推文裡有的；純文字、不用 Markdown（畫面是一般的 `Text`）
   - 回應是串流（Server-Sent Events，`SummaryStream`）：只看 `data:` 的列。`content_block_delta` 的 `text_delta` 是多寫的字
-    （`thinking_delta` 不看）；`message_delta` 的 `stop_reason`：`end_turn` 寫完、`max_tokens` 被切斷（對話框說「摘要太長，後面被切掉了」）、
-    `refusal` 當失敗（「模型拒絕摘要這篇文章」）；`error` 事件當失敗；沒收到 `stop_reason` 就斷了也當失敗
+    （`thinking_delta` 不看）；`message_delta` 的 `stop_reason`：`end_turn` 寫完、`max_tokens` 被切斷（摘要頁說「摘要太長，後面被切掉了」）、
+    `refusal` 當失敗（「模型拒絕摘要這篇文章」，追問是「模型拒絕回答這個問題」）；`error` 事件當失敗；沒收到 `stop_reason` 就斷了也當失敗
   - HTTP 不是 2xx：401「API key 不對或已經失效」、403、404（找不到模型）、413、429（用量或額度）、5xx 各說成一句白話，後面附狀態碼與 API 自己的訊息
   - 取消（停止、離開文章）會把連線關掉
   - core 沒有 JSON 套件：`summary/Json.kt` 自己寫字串跳脫與一個小的解析器
@@ -785,8 +796,8 @@ BePTT 7.2.9 認的提示字也一樣。`MailWriteTest` 的畫面是照原始碼�
   `SummaryEffort`（低／中／高，預設中）
 - API key（`ClaudeKey`）：跟密碼一樣用 AndroidKeyStore 的金鑰加密，存 SharedPreferences `claude`，不備份、不隨換機傳輸（`data_extraction_rules.xml`）。
   解不開（KeyStore 的金鑰被系統清掉）時摘要會說「讀不到 API key，請到設定重新填」
-- 測試：`ClaudeClientTest` 對著 MockWebServer（送出去的請求、串流接成摘要、各種失敗、取消），不連真的 API；`ClaudeKeyTest`
-- 不做：自動摘要、摘要列表或信件或水球、把摘要存下來、內建的 key、在 App 裡顯示花了多少錢
+- 測試：`ClaudeClientTest` 對著 MockWebServer（送出去的請求、串流接成摘要、追問帶著文章與前面的問答、各種失敗、取消），不連真的 API；`ClaudeKeyTest`
+- 不做：自動摘要、摘要列表或信件或水球、把摘要或問答存下來、沒有文章的自由聊天、內建的 key、在 App 裡顯示花了多少錢
 
 ## 終端畫面
 

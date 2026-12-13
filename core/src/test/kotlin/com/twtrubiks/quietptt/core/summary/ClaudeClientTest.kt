@@ -153,6 +153,47 @@ class ClaudeClientTest {
     }
 
     @Test
+    fun aFollowUpSendsTheArticleTheSummaryAndEarlierQuestionsAgain() = runBlocking {
+        server.enqueue(sse(delta("他說"), delta("好吃"), stop("end_turn")))
+        val seen = mutableListOf<String>()
+        val answer = client().ask(
+            "sk-test", "Food", article,
+            summary = "【本文重點】在問晚餐",
+            earlier = listOf(SummaryExchange("誰最兇？", "pusher")),
+            question = "pusher 說了什麼？",
+            model = SummaryModel.SONNET,
+            effort = SummaryEffort.LOW,
+            onText = { seen += it },
+        )
+
+        assertEquals(Summary("他說好吃", cutOff = false), answer)
+        assertEquals(listOf("他說", "他說好吃"), seen)
+        val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("sk-test", request.headers["x-api-key"])
+        val body = Json.parse(request.body!!.utf8()) as Map<*, *>
+        assertEquals("claude-sonnet-5-5", body["model"])
+        assertEquals(mapOf("effort" to "low"), body["output_config"])
+        assertEquals(SummaryPrompt.ASK_SYSTEM, body["system"])
+        val messages = (body["messages"] as List<*>).map { it as Map<*, *> }
+        assertEquals(listOf("user", "assistant", "user", "assistant", "user"), messages.map { it["role"] })
+        // 文章那一則標成可以快取：接著問時不用再算一次全價
+        val first = (messages[0]["content"] as List<*>).single() as Map<*, *>
+        assertEquals("text", first["type"])
+        assertEquals("看板：Food\n<article>\n${article.plainText()}\n</article>", first["text"])
+        assertEquals(mapOf("type" to "ephemeral"), first["cache_control"])
+        assertEquals(listOf("【本文重點】在問晚餐", "誰最兇？", "pusher", "pusher 說了什麼？"), messages.drop(1).map { it["content"] })
+    }
+
+    @Test
+    fun aRefusedFollowUpSaysSo() {
+        server.enqueue(sse(stop("refusal")))
+        val error = assertThrows(SummaryException::class.java) {
+            runBlocking { client().ask("k", "Food", article, "摘要", emptyList(), "問題") }
+        }
+        assertEquals("模型拒絕回答這個問題", error.message)
+    }
+
+    @Test
     fun cancellingClosesTheConnection() = runBlocking {
         // 回應的標頭先到、內容卡住：模型還在寫
         server.enqueue(
