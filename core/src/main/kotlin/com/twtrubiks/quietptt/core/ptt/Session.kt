@@ -2123,7 +2123,7 @@ class Session(
             }
             if (replied != null && replied != WaterBallResult.OFFLINE) return@navigate replied
         }
-        val viaList = inUserList<WaterBallResult>(target) { found ->
+        var viaList = inUserList<WaterBallResult>(target) { found ->
             var list = found ?: return@inUserList WaterBallResult.NOT_FOUND
             var result = WaterBallResult.OFFLINE
             // 對方同時登入好幾個時名單上有好幾列，只有 PTT 認的那一個丟得出去：說落跑就換下一列
@@ -2136,6 +2136,14 @@ class Session(
                 list = back as? Page.UserList ?: break
             }
             result
+        }
+        // 名單上丟完 PTT 馬上重畫名單，成功、失敗的那一列都到不了 App（PROBABLY_SENT；答 y 之後畫面不對是 UNKNOWN）：到訊息視窗看紀錄確認
+        if (viaList == WaterBallResult.PROBABLY_SENT || viaList == WaterBallResult.UNKNOWN) {
+            when (confirmInChatWindow(target, message)) {
+                true -> viaList = WaterBallResult.SENT
+                false -> viaList = WaterBallResult.NOT_DELIVERED
+                null -> Unit
+            }
         }
         if (viaList == WaterBallResult.SENT || viaList == WaterBallResult.PROBABLY_SENT) ballPeers += target.lowercase()
         // 名單上找不到：還沒試過 Ctrl-R 的話試一次（這裡沒看到的水球，PTT 那邊可能有他的；是小天使那一類的就不是他的）
@@ -2196,35 +2204,44 @@ class Session(
             return bottoms.firstNotNullOfOrNull(::waterBallFailure)
                 ?: if (bottoms.any { it.contains("砸過去") || it.contains("再補上一粒") }) WaterBallResult.SENT else WaterBallResult.PROBABLY_SENT
         } finally {
-            withContext(NonCancellable) {
-                try {
-                    var page = awaitQuiet()
-                    var cancelled = false
-                    repeat(MAX_STEPS) {
-                        val screen = page.screen
-                        page = when {
-                            page is Page.MainMenu -> return@withContext
-                            // 訊息視窗：Ctrl-C 離開（跳著任意鍵的訊息時先收掉訊息，下一圈再離開）
-                            isChatWindow(screen) -> press(Keys.ctrl('C'), page) { true }
-                            isWaterConfirm(screen) || isPagerQuestion(screen) -> press("n" + Keys.ENTER, page) { true }
-                            isReplyPrompt(screen) || isAngelPrompt(screen) -> press(Keys.ctrl('C'), page) { true }
-                            page is Page.PressAnyKey -> press(Keys.ENTER, page) { true }
-                            // 認不出來：可能是沒見過的輸入框（左鍵在裡面沒有用），先 Ctrl-C 取消一次，再左鍵離開；都沒反應就算了
-                            page is Page.Unknown && !cancelled -> {
-                                cancelled = true
-                                pressOrNothing(Keys.ctrl('C'), page) { true } ?: pressOrNothing(Keys.LEFT, page) { true } ?: return@withContext
-                            }
-                            page is Page.Unknown -> pressOrNothing(Keys.LEFT, page) { true } ?: return@withContext
-                            else -> return@withContext
+            leaveCtrlR(inWindow)
+        }
+    }
+
+    /**
+     * Ctrl-R 開出來的畫面都收掉、回到主選單（[replyWithCtrlR]、[confirmInChatWindow] 做完一定叫，取消了也要做）：訊息視窗 Ctrl-C 離開、
+     * 「丟代號: … [Y/n]」與問呼叫器的答 n、「訊息傳過去」與小天使的問法 Ctrl-C、任意鍵按掉；認不出來的先 Ctrl-C 一次再左鍵。
+     * 開過訊息視窗（[inWindow]）而它是在「等一個鍵收掉水球」裡面開的話，離開之後 PTT 把水球畫回來、還在等那個鍵：下一個鍵先試送。
+     */
+    private suspend fun leaveCtrlR(inWindow: Boolean) {
+        withContext(NonCancellable) {
+            try {
+                var page = awaitQuiet()
+                var cancelled = false
+                repeat(MAX_STEPS) {
+                    val screen = page.screen
+                    page = when {
+                        page is Page.MainMenu -> return@withContext
+                        // 訊息視窗：Ctrl-C 離開（跳著任意鍵的訊息時先收掉訊息，下一圈再離開）
+                        isChatWindow(screen) -> press(Keys.ctrl('C'), page) { true }
+                        isWaterConfirm(screen) || isPagerQuestion(screen) -> press("n" + Keys.ENTER, page) { true }
+                        isReplyPrompt(screen) || isAngelPrompt(screen) -> press(Keys.ctrl('C'), page) { true }
+                        page is Page.PressAnyKey -> press(Keys.ENTER, page) { true }
+                        // 認不出來：可能是沒見過的輸入框（左鍵在裡面沒有用），先 Ctrl-C 取消一次，再左鍵離開；都沒反應就算了
+                        page is Page.Unknown && !cancelled -> {
+                            cancelled = true
+                            pressOrNothing(Keys.ctrl('C'), page) { true } ?: pressOrNothing(Keys.LEFT, page) { true } ?: return@withContext
                         }
+                        page is Page.Unknown -> pressOrNothing(Keys.LEFT, page) { true } ?: return@withContext
+                        else -> return@withContext
                     }
-                } catch (_: UnexpectedScreenException) {
-                } catch (_: SessionClosedException) {
-                } finally {
-                    // 訊息視窗是在「等一個鍵收掉水球」裡面開的話，離開視窗 PTT 把水球畫回來、還在等那個鍵：下一個鍵先試送
-                    if (inWindow && ballShowing) waterBallWaiting = true
-                    replaying = false
                 }
+            } catch (_: UnexpectedScreenException) {
+            } catch (_: SessionClosedException) {
+            } finally {
+                // 訊息視窗是在「等一個鍵收掉水球」裡面開的話，離開視窗 PTT 把水球畫回來、還在等那個鍵：下一個鍵先試送
+                if (inWindow && ballShowing) waterBallWaiting = true
+                replaying = false
             }
         }
     }
@@ -2248,8 +2265,7 @@ class Session(
             val lines = page.screen.lines
             // 他是小主人（分頁名「★小主人代號」、輸入列「回答小主人: 」，pttbbs `angel.c` 的 `angel_wmsg_tab_name`）：不回，也不能走名單（會露出自己的代號）
             if (chatPeer(page.screen).removePrefix("★").equals("小主人$target", ignoreCase = true)) return WaterBallResult.ANGEL
-            // 同一個人有好幾個連線就有好幾頁，標題一樣，所以連分頁那列一起比；看過的那頁「*」（沒看的）會不見，不比
-            if (seen.size >= MAX_CHAT_TABS || !seen.add((lines[0] + lines[1]).replace("*", "").filterNot { it.isWhitespace() })) return null
+            if (seen.size >= MAX_CHAT_TABS || !seen.add(chatTabKey(page.screen))) return null
             page = pressOrNothing(Keys.TAB, page) { isChatReady(it.screen) } ?: return null
         }
         val typed = press(message, page) { isChatWith(it.screen, target) && chatInput(it.screen, target).isNotEmpty() }
@@ -2270,6 +2286,45 @@ class Session(
             last == null || outcomes == before -> WaterBallResult.UNKNOWN
             CHAT_SYSTEM.containsMatchIn(last) -> waterBallFailure(last) ?: WaterBallResult.FAILED
             else -> WaterBallResult.SENT
+        }
+    }
+
+    /** 訊息視窗的這一頁是哪一頁：同一個人有好幾個連線就有好幾頁，標題一樣，所以連分頁那列一起比；看過的那頁「*」（沒看的）會不見，不比。 */
+    private fun chatTabKey(screen: Screen): String = (screen.lines[0] + screen.lines[1]).replace("*", "").filterNot { it.isWhitespace() }
+
+    /** 訊息視窗這一頁的紀錄裡自己丟的那幾則的內容（[chatOutcomes] 裡靠右、時間在最後面的，拿掉時間）。 */
+    private fun chatSent(screen: Screen): List<String> =
+        chatOutcomes(screen).map { it.second }.filter { CHAT_OUTGOING.containsMatchIn(it) }.map { it.trim().replace(TRAILING_TIME, "").trim() }
+
+    /**
+     * 從名單丟完之後到 Ctrl-R 的訊息視窗確認有沒有丟出去（[throwWaterBall]）：名單上丟成功時 PTT 把那句記進視窗的紀錄
+     * （pttbbs `chat.c` 的 `chat_write_deliver` → `record_outgoing_wmsg`，那個人也排到分頁最前面），失敗（拒收、對方不行了、沒打中）不記；
+     * 結果那一列（「訊息砸過去了!」「糟糕! …」，`outmsg`）卻在送出畫面之前就被重畫的名單蓋掉，到不了 App。
+     * 在主選單按 Ctrl-R，Tab 一頁一頁看標題是 [target] 的頁，紀錄裡有自己丟的 [message]：true；每一頁都看過了沒有：false。
+     * Ctrl-R 沒反應也是 false：視窗一個對象、一則紀錄都沒有時 PTT 不開（`chat_global_key_hook`），丟成功的話一定有他。
+     * 開出來的不是訊息視窗（舊版的「訊息傳過去」）、Tab 沒反應、畫面認不得：null（不知道）。做完 [leaveCtrlR]。
+     */
+    private suspend fun confirmInChatWindow(target: String, message: String): Boolean? {
+        val sent = Big5Uao.decode(Big5Uao.encode(message)).trim()
+        var inWindow = false
+        try {
+            val main = goToMainMenu()
+            replaying = true
+            var page = pressOrNothing(Keys.ctrl('R'), main) {
+                isChatReady(it.screen) || isReplyPrompt(it.screen) || isAngelPrompt(it.screen) || isPagerQuestion(it.screen) || it is Page.PressAnyKey
+            } ?: return false
+            if (!isChatWindow(page.screen)) return null
+            inWindow = true
+            val seen = HashSet<String>()
+            while (seen.size < MAX_CHAT_TABS && seen.add(chatTabKey(page.screen))) {
+                if (chatPeer(page.screen).equals(target, ignoreCase = true) && sent in chatSent(page.screen)) return true
+                page = pressOrNothing(Keys.TAB, page) { isChatReady(it.screen) } ?: return null
+            }
+            return false
+        } catch (_: UnexpectedScreenException) {
+            return null
+        } finally {
+            leaveCtrlR(inWindow)
         }
     }
 
@@ -2687,6 +2742,9 @@ class Session(
 
         /** 訊息視窗裡自己丟的：靠右，時間在最後面。 */
         private val CHAT_OUTGOING = Regex("""^\s+\S.* \d\d:\d\d$""")
+
+        /** 紀錄一則最後面的時間（[chatSent] 拿掉它）。 */
+        private val TRAILING_TIME = Regex(""" \d\d:\d\d$""")
 
         /** 一顆水球最多幾個 byte（pttbbs `my_write` 的 `getdata(…, 56, …)`：最多 55，留一格）。 */
         const val WATER_BALL_MAX_BYTES = 54

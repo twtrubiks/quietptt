@@ -491,10 +491,39 @@ class WaterBallTest {
     }
 
     @Test
-    fun noMessageAfterTheConfirmCountsAsProbablySent() = runBlocking {
+    fun aListThrowIsConfirmedInTheChatWindow() = runBlocking {
+        // 名單上丟完 PTT 馬上重畫名單，「訊息砸過去了」到不了 App：到 Ctrl-R 的訊息視窗看，紀錄裡有自己丟的那句就是送出了
+        val ptt = bbs(result = null, window = ChatWindow(listOf("friend1"), outcome = SENT_LINE, history = listOf(SENT_LINE)))
+        val session = connect(ptt)
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf("y\r", Keys.LEFT, Keys.LEFT, Keys.ctrl('R'), Keys.ctrl('C')), ptt.received.takeLast(5))
+        assertTrue("${session.page}", session.page is Page.MainMenu)
+    }
+
+    @Test
+    fun aListThrowMissingFromTheChatWindowWasNotDelivered() = runBlocking {
+        // 視窗每一頁都看過了，沒有他那頁、也沒有那句（拒收、對方收不了的不記）：沒有送出
+        val ptt = bbs(result = null, window = ChatWindow(listOf("other"), outcome = SENT_LINE, history = listOf("12:34 other: 嗨")))
+        val session = connect(ptt)
+        assertEquals(WaterBallResult.NOT_DELIVERED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), Keys.TAB, Keys.TAB, Keys.ctrl('C')), ptt.received.takeLast(4))
+    }
+
+    @Test
+    fun noChatWindowAtAllMeansNotDelivered() = runBlocking {
+        // 這次連線一則水球紀錄都沒有時 PTT 不開視窗（`chat_global_key_hook`）：丟成功的話一定有，所以是沒有送出
         val ptt = bbs(result = null)
         val session = connect(ptt)
+        assertEquals(WaterBallResult.NOT_DELIVERED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+    }
+
+    @Test
+    fun anOlderPttWithoutTheChatWindowStaysProbablySent() = runBlocking {
+        // Ctrl-R 開的是舊版的「訊息傳過去: 」：看不到紀錄，Ctrl-C 取消，還是「PTT 沒有回報結果」
+        val ptt = bbs(result = null, lastFrom = "other")
+        val session = connect(ptt)
         assertEquals(WaterBallResult.PROBABLY_SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), Keys.ctrl('C')), ptt.received.takeLast(2))
     }
 
     private suspend fun connect(ptt: FakePtt): Session {
