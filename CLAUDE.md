@@ -14,6 +14,7 @@ Kotlin + Jetpack Compose 原生 App，在 claude.ai/code 雲端 session 開發�
 | 發版、發版金鑰、能蓋過正式版的測試版 | `docs/release-key.md`、`.github/workflows/release.yml`、`test-apk.yml` |
 | debug 與 release 的差別、換簽章要移除重裝 | `docs/debug-vs-release.md` |
 | 雲端環境怎麼設定 | `docs/cloud-setup.md`；改了 `scripts/cloud-setup.sh` 或網路設定要一起更新 |
+| pttbbs 原始碼改了、App 還沒跟上的地方 | `docs/pttbbs-gaps.md`；修好一項就從那裡拿掉 |
 | 討論過、還沒做的想法 | `docs/ideas.md`；開工前先跟使用者確認 |
 
 文件與程式註解**只寫現況**：不寫日期、不寫「以前是…」「…起改成」這種歷史。
