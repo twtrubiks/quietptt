@@ -46,3 +46,9 @@ workflow 簽完會核對這個值，Secret 被換成別把金鑰的話就不發�
 - repo 根目錄的 `release-version` 內容寫版本（例如 `1.0.1`），改了推上去（推不了 tag 的環境用這個）
 
 都會 build、簽名、發 Release（tag `v1.0.1`）。先確認 CI（`record.yml`）過了再發。
+
+## 5. 測試版（不發 Release）
+
+`.github/workflows/test-apk.yml`：推到 `main`、`media` 以外的 branch、改到程式時，用同一把金鑰 build 一份 release 版，
+上傳成 artifact（`quietptt-test`，留 3 天），不發 Release。手機上裝著正式版也能直接蓋，帳密與設定都留著。
+versionCode 一樣是分鐘數，之後發的正式版比它大，可以直接更新回正式版；versionName 是「版本+test.commit」。

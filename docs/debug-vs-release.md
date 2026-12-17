@@ -53,8 +53,10 @@
 - 兩個版本的 applicationId 一樣（`com.twtrubiks.quietptt`），手機上**只能裝一個**，新的蓋舊的。
 - **簽章不同就不能直接蓋**，要先移除再裝。移除會清掉記住的帳密（存在 App 自己的資料裡，密碼用 AndroidKeyStore 加密），重新打一次就好。
   - GitHub Release 的正式版：發版金鑰，每一版都一樣，可以一直直接更新。
-  - 雲端 VM 給的測試 APK：VM 的 debug 金鑰，**每個 session 都不一樣**（同一個 session 給的可以互相蓋）。
-  - 所以從 VM 的測試版換到正式版（或反過來）都要移除重裝一次。
+  - CI 的測試版（`test-apk.yml` 的 artifact `quietptt-test`）：也是發版金鑰，跟正式版可以互相直接蓋（`docs/release-key.md` 第 5 步）。
+    **要在裝著正式版的手機上試 branch，用這個**。
+  - 雲端 VM 自己 build 的 APK：VM 的 debug 金鑰，**每個 session 都不一樣**（同一個 session 給的可以互相蓋），versionCode 也只有 1。
+  - 所以從 VM build 的換到正式版（或反過來）都要移除重裝一次。
 - 覺得滑動、捲動卡卡的，先確認裝的是不是 debug 版：debug 版本來就比較慢，不代表 release 版也慢。
 
 ## release 版才會出的問題

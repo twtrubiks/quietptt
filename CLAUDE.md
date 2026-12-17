@@ -11,7 +11,7 @@ Kotlin + Jetpack Compose 原生 App，在 claude.ai/code 雲端 session 開發�
 |---|---|
 | 改任何功能（送什麼鍵、認什麼字、為什麼這樣做） | `docs/spec.md` 對應的段落；**改了行為要一起更新** |
 | 改測試、`record.sh`、抓 fixture、看 CI 的錄影 | `docs/testing.md` |
-| 發版、發版金鑰 | `docs/release-key.md`、`.github/workflows/release.yml` |
+| 發版、發版金鑰、能蓋過正式版的測試版 | `docs/release-key.md`、`.github/workflows/release.yml`、`test-apk.yml` |
 | debug 與 release 的差別、換簽章要移除重裝 | `docs/debug-vs-release.md` |
 | 雲端環境怎麼設定 | `docs/cloud-setup.md`；改了 `scripts/cloud-setup.sh` 或網路設定要一起更新 |
 | 討論過、還沒做的想法 | `docs/ideas.md`；開工前先跟使用者確認 |
@@ -98,8 +98,8 @@ tools/capture        對真的 PTT 抓畫面、跑 e2e
 - AGP 9.x 用 built-in Kotlin：app **不要**套 `org.jetbrains.kotlin.android`；core 與 tools 套 `org.jetbrains.kotlin.jvm`；
   Compose 套 `org.jetbrains.kotlin.plugin.compose`
 - JSch 用反射載入演算法，`app/proguard-rules.pro` 整包 keep
-- **發版金鑰已經有了，不要再產生新的**。給使用者裝的 APK 從 GitHub Release 來；VM 的 debug 金鑰每個 session 都不一樣，
-  簽章對不上的 APK 只能移除重裝
+- **發版金鑰已經有了，不要再產生新的**。給使用者裝的 APK 從 GitHub Release 來；要在手機上試還沒發版的 branch，
+  用 `test-apk.yml` 的 artifact（發版金鑰簽，能直接蓋）。VM 的 debug 金鑰每個 session 都不一樣，簽章對不上的 APK 只能移除重裝
 
 ## 雲端 VM 環境
 

@@ -1,0 +1,95 @@
+name: Android test APK
+
+# 給手機試還沒發版的 branch：build release 版、用發版金鑰簽（跟 GitHub Release 的同一把），
+# 手機上裝著正式版也能直接蓋過去，記住的帳密、設定都留著。
+# 只上傳成 artifact（quietptt-test，留 3 天），不發 Release，README 的下載連結不受影響。
+# 推到 main、media 以外的 branch、改到程式時自動跑；也可以手動觸發（Actions → Android test APK → Run workflow）。
+#
+# versionCode 跟 release.yml 一樣是 2026-01-01 起算的分鐘數：比之前發的正式版大，之後發的正式版又比它大，一路都能直接更新。
+# versionName 是「release-version 的版本+test.commit」，App 的設定頁看得到裝的是哪一個 commit。
+# 金鑰與 EXPECTED_CERT 見 release.yml 的說明與 docs/release-key.md。
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main, media]
+    paths:
+      - app/**
+      - core/**
+      - gradle/**
+      - '*.gradle.kts'
+      - gradle.properties
+      - release-version
+      - .github/workflows/test-apk.yml
+
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # 跟 release.yml 的 EXPECTED_CERT 一樣，**不要改**
+  EXPECTED_CERT: '60153e6f7aed893678ceadbc3108d89370648f186888bf89fba5097e67c4a209'
+
+jobs:
+  build:
+    name: Build signed test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Unpack signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_SIGNING_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::還沒有設定 ANDROID_SIGNING_KEYSTORE / ANDROID_SIGNING_PASSWORD（Settings → Secrets and variables → Actions）"
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/quietptt-release.p12"
+
+      - name: Version
+        run: |
+          echo "QUIETPTT_VERSION_CODE=$(( ($(date -u +%s) - 1767225600) / 60 ))" >> "$GITHUB_ENV"
+          echo "QUIETPTT_VERSION_NAME=$(tr -d '[:space:]' < release-version)+test.${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Build
+        shell: bash
+        env:
+          QUIETPTT_KEYSTORE: ${{ runner.temp }}/quietptt-release.p12
+          QUIETPTT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/quietptt-test.apk
+
+      - name: Verify signature
+        shell: bash
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          out=$("$apksigner" verify --verbose --print-certs dist/quietptt-test.apk 2>&1)
+          echo "$out"
+          cert=$(printf '%s\n' "$out" | grep -m1 -oE 'certificate SHA-256 digest: [0-9a-f]{64}' | awk '{print $NF}' || true)
+          if [ "$cert" != "$EXPECTED_CERT" ]; then
+            echo "::error::簽名用的金鑰跟發版的不同（$cert），手機上的正式版蓋不過去。檢查 ANDROID_SIGNING_KEYSTORE"
+            exit 1
+          fi
+          echo "版本：$QUIETPTT_VERSION_NAME（versionCode $QUIETPTT_VERSION_CODE）"
+          echo "APK SHA-256：$(sha256sum dist/quietptt-test.apk | cut -d' ' -f1)"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quietptt-test
+          path: dist/quietptt-test.apk
+          retention-days: 3
+          if-no-files-found: error
