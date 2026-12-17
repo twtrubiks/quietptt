@@ -175,7 +175,7 @@ fun waterStatusLabel(status: WaterStatus): String? = when (status) {
         WaterBallResult.FULL -> "沒有送出：對方有太多水球還沒看"
         WaterBallResult.FAILED -> "沒有送出：PTT 說沒丟到，等一下再試"
         WaterBallResult.ANGEL -> "沒有送出：小天使、小主人的水球不能在這裡回，請到終端畫面按 Ctrl-R 回"
-        WaterBallResult.PAGER_OFF -> "沒有送出：你的呼叫器是拔掉或防水，對方回不了（設定 → 呼叫器）"
+        WaterBallResult.PAGER_OFF -> "沒有送出：你的呼叫器是關閉，對方回不了（設定 → 呼叫器）"
         WaterBallResult.UNKNOWN -> "不確定有沒有送出，不會自動重丟"
     }
 }

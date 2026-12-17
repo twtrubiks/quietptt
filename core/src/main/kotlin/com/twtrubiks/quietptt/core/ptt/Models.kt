@@ -235,18 +235,15 @@ data class UserInfo(
 )
 
 /**
- * 呼叫器的狀態（pttbbs `PAGER_*`）：誰可以丟水球給你。[mark] 是使用者名單上代號前面那格的記號（pttbbs `pagerchar`「* -Wf」，BePTT 也是這五個），
- * [label] 是 PTT 的叫法，[blocksWaterballs] 是這個狀態下誰都丟不進來：拔掉與防水（pttbbs `chat.c` 的 `my_write_is_rejected`：
- * `WMSG_DISABLE`、`WMSG_ANTIWB` 一律「對方拒收了」；防水的在名單上連 `w` 都不給按，拔掉的打完內容才說拒收）。
- * 「好友」是丟的人不是好友才拒收。
- * 在使用者名單按 `p` 照 關閉 → 打開 → 拔掉 → 防水 → 好友 的順序輪（`t_pager`）。
+ * 呼叫器的狀態（pttbbs `include/modes.h` 的 `WMSG_ON`、`WMSG_FRIENDONLY`、`WMSG_OFF`）：誰可以丟水球、找你聊天（水球與聊天同一個規則，`WMSG_ACCEPTS`）。
+ * [mark] 是使用者名單上代號前面那格的記號（`talk.c` `userlist_renderer` 的 `pagerchar`「* **f」：打開是空白、好友是「f」、關閉是「*」），
+ * [label] 是 PTT 的叫法，[blocksWaterballs] 是這個狀態下誰都丟不進來：關閉（`iswritable_stat` 不給按 `w`、`my_write_is_rejected` 說拒收）。
+ * 「好友」是丟的人不是好友才不收。在使用者名單按 `p` 照 打開 → 好友 → 關閉 的順序輪（`chat_toggle_mode` 的 `WMSG_NEXT`）。
  */
 enum class PagerMode(val mark: Char, val label: String, val blocksWaterballs: Boolean = false) {
     ON(' ', "打開"),
-    OFF('*', "關閉"),
-    UNPLUGGED('-', "拔掉", blocksWaterballs = true),
-    WATERPROOF('W', "防水", blocksWaterballs = true),
     FRIENDS('f', "好友"),
+    OFF('*', "關閉", blocksWaterballs = true),
 }
 
 /**
@@ -268,7 +265,7 @@ enum class WaterBallResult {
     /** 使用者名單上找不到對方（下站了、隱身了、把你設成壞人，或 PTT 的搜尋跳得離他太遠），Ctrl-R 也回不了他。**不等於下站**。 */
     NOT_FOUND,
 
-    /** 對方不收：呼叫器是拔掉、防水，或只收好友而你不是（「對方拒收了」；按 `w` 沒反應也算）。 */
+    /** 對方不收：呼叫器是關閉，或只收好友而你不是，或把你設成壞人（「對方拒收了」；按 `w` 沒反應也算）。 */
     REJECTED,
 
     /** 對方收到太多水球還沒看（「對方不行了」）。 */
@@ -281,8 +278,8 @@ enum class WaterBallResult {
     ANGEL,
 
     /**
-     * 自己的呼叫器是拔掉或防水（對方回不了），PTT 問「您的呼叫器目前設定為關閉。要打開它嗎」（pttbbs `my_write_check_wmsg_status`；
-     * 字寫「關閉」，但關閉時不會問）；App 答不要、不替使用者改設定，沒有丟。
+     * 自己的呼叫器是關閉（對方回不了），PTT 問「您的呼叫器目前設定為關閉。要打開它嗎」（pttbbs `my_write_check_wmsg_status`）；
+     * App 答不要、不替使用者改設定，沒有丟。
      */
     PAGER_OFF,
 

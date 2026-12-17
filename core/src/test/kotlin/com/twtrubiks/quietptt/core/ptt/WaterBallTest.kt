@@ -158,7 +158,7 @@ class WaterBallTest {
 
     @Test
     fun aKeyThePageGotIsNotSentTwice() = runBlocking {
-        // 自己的呼叫器關閉、編輯器裡：PTT 不等，鍵照樣給底下那一頁
+        // 編輯器裡、聊天、發呆（pttbbs `can_pop_wmsg_ui`）：PTT 不等，鍵照樣給底下那一頁
         val typed = StringBuffer()
         val ptt = dismissing(typed, eat = 0)
         val session = connect(ptt)
@@ -189,10 +189,11 @@ class WaterBallTest {
     }
 
     @Test
-    fun anUnpluggedUserIsNotEvenAsked() = runBlocking {
-        // 拔掉的人 PTT 讓你打完內容才說「對方拒收了」（pttbbs `my_write_is_rejected`）：不按 w，直接算不收
-        assertEquals(true, PagerMode.UNPLUGGED.blocksWaterballs)
-        val ptt = bbs(others = PagerMode.UNPLUGGED)
+    fun aUserWithThePagerOffIsNotEvenAsked() = runBlocking {
+        // 呼叫器關閉的人誰都丟不進去（pttbbs `iswritable_stat` 的 `WMSG_ACCEPTS`，按 w 沒反應）：不按 w，直接算不收
+        assertEquals(true, PagerMode.OFF.blocksWaterballs)
+        assertEquals(false, PagerMode.FRIENDS.blocksWaterballs)
+        val ptt = bbs(others = PagerMode.OFF)
         val session = connect(ptt)
         assertEquals(WaterBallResult.REJECTED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("MySelf", "安安") })
         assertEquals(listOf("t\r", "\r", Keys.LEFT, Keys.LEFT), ptt.received)
@@ -402,7 +403,19 @@ class WaterBallTest {
     }
 
     @Test
-    fun aWaterproofUserIsNotEvenAsked() = runBlocking {
+    fun myPagerOffIsNotTurnedOnForMe() = runBlocking {
+        // 自己的呼叫器關閉：對方回不了，PTT 問要不要打開。不替使用者改設定，答 n，沒丟
+        val ptt = bbs(myPagerOff = true)
+        val session = connect(ptt)
+        assertEquals(WaterBallResult.PAGER_OFF, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf("w", "n\r", Keys.LEFT, Keys.LEFT), ptt.received.takeLast(4))
+        assertFalse(ptt.received.any { it.contains("安安") })
+        assertTrue("${session.page}", session.page is Page.MainMenu)
+    }
+
+    @Test
+    fun theOffMarkOfAnOlderMbbsdIsNotEvenAsked() = runBlocking {
+        // someone 的記號是還沒換新的 mbbsd 畫的「W」：讀成關閉，一樣不按
         val ptt = bbs()
         val session = connect(ptt)
         assertEquals(WaterBallResult.REJECTED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("someone", "安安") })
@@ -502,7 +515,7 @@ class WaterBallTest {
     /**
      * [result] 是答 y 之後最下面一列的字（null：名單直接重畫，什麼都沒說）。[lastFrom] 是最後丟水球來的人（主選單的 Ctrl-R 回他，第 0 列問 [replyPrompt]，Ctrl-C 取消；null：沒收過）。
      * 有 [window] 的話主選單的 Ctrl-R 開的是訊息視窗（[ChatWindow]）。
-     * 名單上 MySelf（第 [ME_ROW] 列）的呼叫器是 [others]；丟得到的是 friend1 和 MySelf。
+     * 名單上 MySelf（第 [ME_ROW] 列）的呼叫器是 [others]；丟得到的是 friend1 和 MySelf。[myPagerOff]：自己的呼叫器是關閉，按 `w` 先問要不要打開。
      */
     private fun bbs(
         result: String? = "訊息砸過去了! *^o^*",
@@ -510,6 +523,7 @@ class WaterBallTest {
         lastFrom: String? = null,
         replyPrompt: String = "訊息傳過去: ",
         window: ChatWindow? = null,
+        myPagerOff: Boolean = false,
     ): FakePtt {
         var at = "main"
         var cursor = FIRST_ROW
@@ -533,6 +547,10 @@ class WaterBallTest {
                 at == "list" && input == "s" -> "search" to replaceRow(list(), 1, "請輸入使用者代號: ")
                 // 沒有這個人：回到名單，游標不動
                 at == "search" && input.endsWith("\r") -> "list" to list()
+                // 自己的呼叫器是關閉（pttbbs `my_write_check_wmsg_status`）：答 n 就回到名單，不問內容
+                at == "list" && input == "w" && cursor in THROWABLE && myPagerOff ->
+                    "pagerQuestion" to replaceRow(list(), 23, "您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:")
+                at == "pagerQuestion" && input == "n\r" -> "list" to list()
                 at == "list" && input == "w" && cursor in THROWABLE -> {
                     target = THROWABLE.getValue(cursor)
                     "prompt" to replaceRow(list(), 0, "丟$target:")

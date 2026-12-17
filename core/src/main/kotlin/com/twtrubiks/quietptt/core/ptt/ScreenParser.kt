@@ -154,7 +154,8 @@ object ScreenParser {
         (USER_LIST_FIRST_ROW until screen.rows - 1).firstOrNull { row -> screen.lines[row].trimStart().let { it.startsWith(">") || it.startsWith("●") } }
 
     /**
-     * 使用者名單上 [id] 那一列（[row]，沒給就是 [userRow]）的呼叫器狀態：看代號前面兩格有沒有「*」「-」「W」「f」，都沒有就是打開。畫面上沒有那個人回 null。
+     * 使用者名單上 [id] 那一列（[row]，沒給就是 [userRow]）的呼叫器狀態：看代號前面兩格有沒有「*」「f」（[PagerMode.mark]），都沒有就是打開。
+     * 「-」「W」也是關閉：還沒換新的 mbbsd 照存的值 2、3 畫這兩個，pttbbs 把這兩個值讀成關閉（`WMSG_NORMALIZE`）。畫面上沒有那個人回 null。
      */
     fun pagerOf(screen: Screen, id: String, row: Int? = userRow(screen, id)): PagerMode? {
         if (row == null) return null
@@ -162,6 +163,7 @@ object ScreenParser {
         val at = userIdPattern(id)?.find(head)?.range?.first ?: return null
         // 代號前面是序號與記號（游標的「●」是一個字）：前面兩個字就是記號那兩格
         val marks = head.substring((at - 2).coerceAtLeast(0), at)
+        if (marks.any { it in OFF_MARKS }) return PagerMode.OFF
         return PagerMode.entries.firstOrNull { it.mark != ' ' && it.mark in marks } ?: PagerMode.ON
     }
 
@@ -686,6 +688,9 @@ object ScreenParser {
 
     /** 使用者名單一列的序號、記號、代號在前面這幾欄裡（序號 7 格、空一格、記號 2 格、代號 13 格），後面是暱稱。 */
     private const val USER_LIST_ID_COLS = 24
+
+    /** 使用者名單上呼叫器是關閉的記號（[pagerOf]）：「*」，與還沒換新的 mbbsd 畫的「-」「W」。 */
+    private const val OFF_MARKS = "*-W"
 
     /** 【分類看板】根目錄第 1～6 列是圖（`header_lines = 7`），列表從第 7 列開始。 */
     private const val CLASS_FIRST_ROW = 7

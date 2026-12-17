@@ -104,7 +104,7 @@ class Session(
 
     /**
      * 收到新的水球之後還沒送過鍵（收資料的那段設、[send] 清）：PTT 畫完水球可能停下來等一個鍵，等到的那個鍵只拿來收掉水球、不給底下那一頁
-     * （pttbbs `chat.c` 的 `chat_on_write_deliver` 畫完水球叫 `vkey()`：`can_pop_wmsg_ui` 過了才等，自己的呼叫器不是關閉、不在編輯器、聊天、發呆這幾種狀態裡的時候）。
+     * （pttbbs `chat.c` 的 `chat_on_write_deliver` 畫完水球叫 `vkey()`：`can_pop_wmsg_ui` 過了才等，不在編輯器、聊天、發呆這幾種狀態裡的時候）。
      * 停下來等跟不等，PTT 送來的畫面一模一樣，所以 [send] 下一次送鍵先只送第一個鍵試試（[sendPastWaterBall]）。
      */
     @Volatile private var waterBallWaiting = false
@@ -1925,15 +1925,15 @@ class Session(
 
     /**
      * 把自己的呼叫器切到 [target]（BePTT 的「切換呼叫器」）：同 [pager] 走到使用者名單、找到自己，還不是 [target] 就按 `p`
-     * （pttbbs `t_pager`：關閉 → 打開 → 拔掉 → 防水 → 好友 輪一圈），每按一次重讀自己那一列，最多按一圈。
-     * 回傳最後讀到的狀態（按了一圈還到不了 [target]：PTT 不給這個帳號用那個狀態，回傳停下來的那個，呼叫的人自己比）。
+     * （pttbbs `userlist_cmd_pager` → `chat_toggle_mode`：打開 → 好友 → 關閉 輪一圈），每按一次重讀自己那一列，最多按 [PAGER_PRESSES] 次。
+     * 回傳最後讀到的狀態（按完還到不了 [target]：PTT 不給這個帳號用那個狀態，回傳停下來的那個，呼叫的人自己比）。
      * 狀態存在 PTT 上，別的地方登入也是這個。
      */
     suspend fun setPager(target: PagerMode): PagerMode = navigate {
         inUserList(myId()) { list ->
             var mode = myPager(list)
             var page = list ?: throw UnexpectedScreenException("在使用者名單上找不到自己", _screens.value)
-            for (turn in 0 until PagerMode.entries.size) {
+            for (turn in 0 until PAGER_PRESSES) {
                 if (mode == target) break
                 page = press("p", page) { it is Page.UserList } as Page.UserList
                 mode = ScreenParser.pagerOf(page.screen, myId())
@@ -1953,8 +1953,8 @@ class Session(
     /**
      * 丟一顆水球給 [id]（App 的水球對話頁；pttbbs `userlist` 的 `w` → `call_in` → `my_write`，BePTT 也是從使用者名單丟）：
      * 走到使用者名單、找到對方那一列（同 [pager] 找自己的方法；找不到回 [WaterBallResult.NOT_FOUND]），游標用上下鍵移過去，按 `w`：
-     * 1. 沒反應：對方不收（`iswritable_stat`：防水，或只收好友而你不是）。名單上記號是防水的不按，直接算不收（拔掉的照按，PTT 最後說拒收）
-     * 2. 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎[Y/n]？」（自己的呼叫器是拔掉或防水時才問，`my_write_check_wmsg_status`）：
+     * 1. 沒反應：對方不收（`iswritable_stat` 的 `WMSG_ACCEPTS`：關閉，或只收好友而你不是）。名單上記號是關閉的不按，直接算不收
+     * 2. 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎[Y/n]？」（自己的呼叫器是關閉時才問，`my_write_check_wmsg_status`）：
      *    答 n（不替使用者改呼叫器）；之後沒有問內容就是沒丟（[WaterBallResult.PAGER_OFF]）
      * 3. 第 0 列「丟代號:」：先對代號（對不上就 Ctrl-C 取消、報錯，不丟給別人），打內容 Enter
      * 4. 第 0 列「丟代號: 內容 [Y/n]: 」：答 y
@@ -2021,7 +2021,7 @@ class Session(
      * 第 0 列問「訊息傳過去: 」的（pttbbs 現在的原始碼沒有，線上的版本不一定一樣，也認）照下面：
      * 1. 沒反應：PTT 這次連線沒有收過水球，回不了（回 null）
      * 2. 最下面一列把那顆水球再畫一次（不算新的，見 [publish]），第 0 列問「訊息傳過去: 」；
-     *    自己的呼叫器是拔掉或防水時先問要不要打開，同 [throwWaterBall] 答 n
+     *    自己的呼叫器是關閉時先問要不要打開，同 [throwWaterBall] 答 n
      * 3. 打內容 Enter → 第 0 列「丟代號: 內容 [Y/n]: 」：代號是 [target] 才答 y；是別人（最後丟水球來的不是他）答 n、回 null
      * 4. 結果同 [throwWaterBall]；做完 PTT 把原來的畫面畫回來
      * 都不是的話 Ctrl-C、左鍵離開、報錯。
@@ -2224,7 +2224,7 @@ class Session(
     private fun waterBallFailure(bottom: String): WaterBallResult? = when {
         // 「對方已不在站上了。」「糟糕! 對方已落跑了(不在站上)! 」；BePTT 還認「不在線上」
         bottom.contains("落跑") || bottom.contains("不在站上") || bottom.contains("不在線上") -> WaterBallResult.OFFLINE
-        // 「糟糕! 對方拒收了! 」（對方是拔掉、防水，或只收好友而你不是）；BePTT 還認「防水」
+        // 「糟糕! 對方拒收了! 」（對方是關閉，或只收好友而你不是，或把你設成壞人）；BePTT 還認「防水」
         bottom.contains("拒收") || bottom.contains("防水") -> WaterBallResult.REJECTED
         // 「糟糕! 對方不行了! (收到太多訊息) 」
         bottom.contains("不行了") -> WaterBallResult.FULL
@@ -2239,7 +2239,7 @@ class Session(
     /** 第 0 列在問要不要丟：「丟代號: 內容 [Y/n]: 」（pttbbs `my_write_confirm_send` 的 `PROMPT_VERIFY`）。 */
     private fun isWaterConfirm(screen: Screen): Boolean = screen.lines.first().trimStart().let { it.startsWith("丟") && it.contains("[Y/n]") }
 
-    /** 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:」（pttbbs `my_write_check_wmsg_status`：自己是拔掉或防水時問；BePTT 也認這幾個字）。 */
+    /** 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:」（pttbbs `my_write_check_wmsg_status`：自己是關閉時問；BePTT 也認這幾個字）。 */
     private fun isPagerQuestion(screen: Screen): Boolean = screen.lines.last().contains("呼叫器目前設定為關閉")
 
     /**
@@ -2497,6 +2497,12 @@ class Session(
 
         /** Ctrl-R 的訊息視窗的標題（pttbbs `CHAT_CAP_WRITE`）。 */
         private const val CHAT_TITLE = "訊息對話"
+
+        /**
+         * 切呼叫器最多按幾次 `p`（[setPager]）：PTT 輪一圈是三個狀態；還沒換新的 mbbsd 輪一圈是五個（多的兩個名單上畫「-」「W」，讀成關閉），
+         * 從關閉切到好友要按四次。
+         */
+        const val PAGER_PRESSES = 5
 
         /** 訊息視窗裡找人最多看幾個分頁。 */
         const val MAX_CHAT_TABS = 40

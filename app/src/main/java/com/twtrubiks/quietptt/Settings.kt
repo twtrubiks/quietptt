@@ -47,13 +47,11 @@ fun sentFromLabel(custom: String): String {
     return "文末加上「${lines.first()}${if (lines.size > 1) "…" else ""}」"
 }
 
-/** 設定頁「呼叫器」每個狀態下面那行說明（pttbbs `my_write`、`my_talk` 的判斷）。 */
+/** 設定頁「呼叫器」每個狀態下面那行說明（pttbbs `WMSG_ACCEPTS`：水球與聊天同一個規則；壞人一律不行）。 */
 fun pagerNote(mode: PagerMode): String = when (mode) {
     PagerMode.ON -> "大家都可以丟水球、找你聊天"
-    PagerMode.OFF -> "水球照收；不是好友的不能找你聊天"
-    PagerMode.UNPLUGGED -> "誰都不能丟水球給你、找你聊天"
-    PagerMode.WATERPROOF -> "誰都不能丟水球給你"
-    PagerMode.FRIENDS -> "只收好友的水球"
+    PagerMode.FRIENDS -> "只有好友可以丟水球、找你聊天"
+    PagerMode.OFF -> "誰都不能丟水球給你、找你聊天"
 }
 
 /** 原始碼（設定頁「關於」）。 */
