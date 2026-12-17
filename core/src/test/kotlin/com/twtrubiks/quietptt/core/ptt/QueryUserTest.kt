@@ -65,6 +65,24 @@ class QueryUserTest {
         assertEquals(listOf("t\r", Keys.DOWN + "\r", "nobody\r", Keys.LEFT), ptt.received)
     }
 
+    @Test
+    fun aSlowedQueryStillReadsTheFields() = runBlocking {
+        val ptt = bbs(alert = "限速中")
+        val session = connect(ptt)
+        assertEquals("someone", withTimeout(TEST_TIMEOUT_MS) { session.queryUser("someone") }?.id)
+        assertEquals(listOf("t\r", Keys.DOWN + "\r", "someone\r", "\r", "\r", Keys.LEFT), ptt.received)
+    }
+
+    @Test
+    fun aRefusedQuerySaysWhyInsteadOfNobody() = runBlocking {
+        val ptt = bbs(alert = "查詢")
+        val session = connect(ptt)
+        val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.queryUser("someone") } }.exceptionOrNull()
+        assertTrue("$e", e is RefusedException && e.message == "查詢太頻繁，請於 20:15 後再試。")
+        assertEquals(listOf("t\r", Keys.DOWN + "\r", "someone\r", "\r", Keys.LEFT), ptt.received)
+        assertTrue("${session.page}", session.page is Page.MainMenu)
+    }
+
     private suspend fun connect(ptt: FakePtt): Session {
         fakes += ptt.start()
         val session = Session(WebSocketTransport(client, url = ptt.url), scope)
@@ -73,13 +91,19 @@ class QueryUserTest {
         return session
     }
 
-    private fun bbs(): FakePtt {
+    /** [alert] 是查 someone 時先跳的「使用限制」狀態（「限速中」按掉之後照樣印資料；「查詢」是拒絕，回到選單）。 */
+    private fun bbs(alert: String? = null): FakePtt {
         var at = MAIN_MENU
         return FakePtt(at) { input ->
             Thread.sleep(LAG_MS)
             val next = when {
                 at == MAIN_MENU && input == "t\r" -> TALK_MENU
                 at == TALK_MENU && input == Keys.DOWN + "\r" -> QUERY_PROMPT
+                at == QUERY_PROMPT && input == "someone\r" && alert != null -> Fixtures.activityAlert(alert, "查詢太頻繁，請於 20:15 後再試。")
+                at.startsWith("  使用限制") && input == "\r" -> {
+                    show(QUERY_PROMPT)
+                    if (alert == "限速中") QUERY_RESULT else TALK_MENU
+                }
                 at == QUERY_PROMPT && input == "someone\r" -> QUERY_RESULT
                 // 沒有這個人：my_query 什麼都不印，回到選單
                 at == QUERY_PROMPT && input == "nobody\r" -> TALK_MENU

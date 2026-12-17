@@ -169,6 +169,79 @@ class SessionTest {
     }
 
     @Test
+    fun checkingThePasswordIsNotAWrongPassword() = runBlocking {
+        // pttbbs logind：第 21 列先換成「正在檢查帳號與密碼...」，等 activity.svc 判定（最多 250 ms）才「密碼正確！ 開始登入系統...」，
+        // 之後 mbbsd 才清畫面。這兩個都是登入頁、沒有錯誤訊息：還在處理，不是密碼錯
+        val ptt = loginServer(afterPassword = {
+            show(replaceRow(accountTyped("someone"), 21, "正在檢查帳號與密碼..."))
+            Thread.sleep(300)
+            show(replaceRow(accountTyped("someone"), 21, "密碼正確！ 開始登入系統..."))
+            Thread.sleep(200)
+            show(WELCOME)
+        })
+        val session = connect(ptt)
+        assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
+        assertEquals(listOf("someone\r", "$PASSWORD\r", "\r"), ptt.received)
+    }
+
+    @Test
+    fun anAccountWithTwoFactorSaysSo() = runBlocking {
+        // 帳密對、開了兩階段驗證：logind 在第 21 列問驗證碼。App 不支援，說清楚，不說成密碼錯
+        val ptt = loginServer(afterPassword = { show(replaceRow(accountTyped("someone"), 21, "請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):")) })
+        val session = connect(ptt)
+        val result = session.login("someone", PASSWORD)
+        assertTrue("$result", result is LoginResult.Failed && result.message == Session.TWO_FACTOR)
+    }
+
+    /** 登入的假 PTT：帳密對了之後照 [after] 一步一步畫（收到的鍵 → 要畫的畫面；沒寫到的不回）。 */
+    private fun loginThen(first: String, after: Map<Pair<String, String>, String>): FakePtt {
+        var at = "account"
+        return FakePtt(LOGIN) { input ->
+            Thread.sleep(LAG_MS)
+            when {
+                at == "account" -> {
+                    show(passwordPrompt(input.removeSuffix("\r")))
+                    at = "password"
+                }
+                at == "password" -> {
+                    show(first)
+                    at = first
+                }
+                else -> after[at to input]?.let {
+                    show(it)
+                    at = it
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aMailboxOverItsLimitIsLeftWithoutReadingAMail() = runBlocking {
+        // pttbbs `check_mailbox_quota`：「超出上限, 請整理」之後直接打開信箱列表。不在列表上按 Enter（會讀信），左鍵離開，登入接著走
+        val quota = replaceRow(MAIN_MENU, 23, " ◆ 您保存信件數目 120 超出上限 100, 請整理" + " ".repeat(20) + "[按任意鍵繼續]")
+        val mailList = Fixtures.text("mail-list")
+        val ptt = loginThen(quota, mapOf((quota to "\r") to mailList, (mailList to Keys.LEFT) to MAIN_MENU))
+        val session = connect(ptt)
+        assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
+        assertEquals(listOf("someone\r", "$PASSWORD\r", "\r", Keys.LEFT), ptt.received)
+    }
+
+    @Test
+    fun screensTheUserMustAnswerStopTheLogin() = runBlocking {
+        // 信箱遠超出上限（整理到上限以下才放行）、使用者條款更新：App 不替使用者答，停下來說原因
+        for ((screen, message) in listOf(
+            replaceRow(MAIN_MENU, 23, " ◆ 您保存信件數目 4100 遠超出上限 100, 請整理" + " ".repeat(10) + "[按任意鍵繼續]") to Session.MAILBOX_OVER_LIMIT,
+            replaceRow(MAIN_MENU, 23, " ◆ 使用者條款已經更新, 請重新檢視." + " ".repeat(30) + "[按任意鍵繼續]") to Session.LOGIN_NEEDS_AGREEMENT,
+        )) {
+            val ptt = loginThen(screen, emptyMap())
+            val session = connect(ptt)
+            val result = session.login("someone", PASSWORD)
+            assertTrue("$result", result is LoginResult.Failed && result.message == message)
+            assertEquals(listOf("someone\r", "$PASSWORD\r"), ptt.received)
+        }
+    }
+
+    @Test
     fun anUnfinishedPostFromLastTimeIsThrownAway() = runBlocking {
         // 上次在編輯器裡斷線：答 q 丟掉那篇，照常登入。預覽裡有「請按任意鍵繼續」也不能當成任意鍵按 Enter（那是預設的 S）
         val ptt = loginServer(unfinishedPost = true)
@@ -211,6 +284,8 @@ class SessionTest {
         val started = System.currentTimeMillis()
         val result = session.login("someone", PASSWORD)
         assertTrue("$result", result is LoginResult.Failed && result.screen.contains("系統過載"))
+        // 斷線前畫面上的字常常就是原因（登入被 activity.svc 拒絕也是清掉畫面、印原因、留一下就關）：接在訊息後面
+        assertEquals("PTT 把連線關掉了：系統過載，請稍後再來", (result as LoginResult.Failed).message)
         assertTrue("等太久才發現斷線", System.currentTimeMillis() - started < 5_000)
         assertTrue(session.closed.value)
     }
@@ -285,6 +360,12 @@ class SessionTest {
                 at == SEARCH_TITLE_PROMPT && input == "沒有這種東西\r" -> SEARCH_NO_RESULTS
                 at == SEARCH_NO_RESULTS && input == "\r" -> ARTICLE_LIST
                 at == SEARCH_TITLE_PROMPT && input == "太頻繁\r" -> SEARCH_DENIED
+                // 限速中：按掉之後 PTT 把原來的畫面畫回來（`scr_restore`），再照樣搜
+                at == SEARCH_TITLE_PROMPT && input == "慢一點\r" -> SEARCH_SLOWED
+                at == SEARCH_SLOWED && input == "\r" -> {
+                    show(SEARCH_TITLE_PROMPT)
+                    SEARCH_RESULTS
+                }
                 at == SEARCH_DENIED && input == "\r" -> ARTICLE_LIST
                 at == SEARCH_RESULTS && input == "2\r" -> SEARCH_RESULTS_ON_2
                 at == SEARCH_RESULTS_ON_2 && input == "\r" -> ARTICLE_PAGES[0].also { page = 0; list = SEARCH_RESULTS }
@@ -622,6 +703,16 @@ class SessionTest {
     }
 
     @Test
+    fun aSlowedSearchGoesOnAfterTheNotice() = runBlocking {
+        // 「使用限制 / 限速中」不是拒絕：按掉之後 PTT 照樣搜，等到結果
+        val ptt = bbs(ARTICLE_LIST)
+        val session = connect(ptt)
+        val page = withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.TITLE, "慢一點")) }
+        assertTrue("$page", page != null && page.filtered)
+        assertEquals(listOf("/", "慢一點\r", "\r"), ptt.received)
+    }
+
+    @Test
     fun openingASearchResultJumpsWithinTheResults() = runBlocking {
         val search = ArticleSearch(SearchKind.TITLE, "綠線")
         val ptt = bbs(ARTICLE_LIST)
@@ -917,6 +1008,7 @@ class SessionTest {
             listOf("【 使用限制 】                    未搜尋", "", "  搜尋太頻繁，請於 20:15 後再試。", "") +
                 List(19) { "" } + listOf("                               請按任意鍵繼續")
             ).joinToString("\n")
+        val SEARCH_SLOWED: String = Fixtures.activityAlert("限速中", "操作太快，請放慢速度。")
         val SEARCH_NO_RESULTS = replaceRow(ARTICLE_LIST, 23, " ◆ 找不到符合條件的文章。" + " ".repeat(38) + "[按任意鍵繼續]")
 
         /**

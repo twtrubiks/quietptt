@@ -89,6 +89,7 @@ import com.twtrubiks.quietptt.core.ptt.SearchKind
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.connectsWith
 import com.twtrubiks.quietptt.core.ptt.mergedWith
+import com.twtrubiks.quietptt.core.ptt.sameArticlesAs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -208,11 +209,13 @@ fun BoardScreen(
     // 本來停在最上面的話留在最上面：新文章排在最上面，不然 LazyColumn 會照 key 留在原本那篇、新的被擠到畫面外。
     // 跟列出來的接不上的那頁不併（搜尋結果退出來時終端停在很久以前的那頁，併進來中間會缺一段，見 connectsWith）
     // 先列的是上次記下來的、或上一條連線列的（[fromCache]）：PTT 走到的最新那頁接得上就併，接不上（離開太久，新文章超過一頁）就整份換掉，不然最新的永遠進不來
+    // 同一個序號換成別篇（PTT 刪文沒留「-」那列、後面的往前移了，`sameArticlesAs`）：記著的序號都不對了，整份換掉
     LaunchedEffect(live) {
         if (live == null) return@LaunchedEffect
         val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        val connects = articles.connectsWith(live.articles)
-        if (connects || fromCache) {
+        val renumbered = !articles.sameArticlesAs(live.articles)
+        val connects = !renumbered && articles.connectsWith(live.articles)
+        if (connects || fromCache || renumbered) {
             articles = if (connects) articles.mergedWith(live.articles) else live.articles
             fromCache = false
             // 整份換掉的也回到最上面：原本捲到的那幾篇已經不在列表裡了。剛發文、回文的也是：要看到剛發的那篇
@@ -275,7 +278,8 @@ fun BoardScreen(
                     articles = emptyList()
                 } else {
                     noResults = false
-                    articles = if (articles.connectsWith(fresh.articles)) articles.mergedWith(fresh.articles) else fresh.articles
+                    val connects = articles.connectsWith(fresh.articles) && articles.sameArticlesAs(fresh.articles)
+                    articles = if (connects) articles.mergedWith(fresh.articles) else fresh.articles
                     fromCache = false
                     olderError = null
                     listState.scrollToItem(0)

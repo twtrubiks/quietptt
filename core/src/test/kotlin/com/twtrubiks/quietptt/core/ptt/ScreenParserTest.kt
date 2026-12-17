@@ -192,6 +192,25 @@ class ScreenParserTest {
         )
     }
 
+    @Test
+    fun theTagsRightOfTheTitleAndLockedBoardsAreTold() {
+        // pttbbs `brdlist_desc_tag`：敘述欄最右邊黃色的「[投票中]」「[樂透]」不算標題（太長先截成「…」，照留）；
+        // `brdlist_hidden`：沒有權限進去的板「[隱板]」「[禁入]」加「<目前無法進入此看板>」，不是分類
+        val lines = Fixtures.text("favorites").lines().toMutableList()
+        lines[7] = "      5 ˇPollBoard    資訊 ◎[投票] 大家來投票         [投票中]HOTsomeone"
+        lines[8] = "      6 ˇLottery      資訊 ◎[樂透] 這個敘述很長很長很… [樂透] 3 someone"
+        lines[9] = "      7X  SecretBoard  [隱板] <目前無法進入此看板>"
+        val page = ScreenParser.parse(Screen.of(lines.joinToString("\n"))) as Page.Favorites
+        assertEquals(
+            listOf(
+                Board(5, "PollBoard", "資訊", "[投票] 大家來投票", unread = true, popularity = Popularity("HOT")),
+                Board(6, "Lottery", "資訊", "[樂透] 這個敘述很長很長很…", unread = true, popularity = Popularity("3")),
+                Board(7, "SecretBoard", "", "[隱板] <目前無法進入此看板>"),
+            ),
+            page.boards.drop(4),
+        )
+    }
+
     /** 第 0 列換成 [title]、其他列照 favorites fixture。 */
     private fun favoritesTitled(title: String): Page {
         val lines = Fixtures.text("favorites").lines().toMutableList()

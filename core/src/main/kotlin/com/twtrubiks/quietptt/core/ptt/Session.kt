@@ -60,6 +60,12 @@ class PushTooLongException(val maxBytes: Int, screen: Screen) :
     UnexpectedScreenException("太長了，這個板的推文最多 $maxBytes 個字元（中文算 2 個），沒有送出", screen)
 
 /**
+ * 存檔被 PTT 擋下、**沒有存**（pttbbs `edit.c` 的 `content_check_saved`：內容檢查不給過，回到編輯器讓人改）：App 放棄那次編輯、回到列表。
+ * [message] 是 PTT 說的原因。發文、回文不包成 [PostUnconfirmedException]：確定沒發出去，可以改了再發。
+ */
+class NotSavedException(message: String, screen: Screen) : UnexpectedScreenException(message, screen)
+
+/**
  * 發文已經答了「s」存檔之後才出錯（認不出後面的畫面、連線斷了…）：文章**可能已經發出去了**。
  * App 不能直接給「重試」（會發兩篇），要請使用者回看板確認。
  */
@@ -317,13 +323,47 @@ class Session(
         withContext(dispatcher) {
             try {
                 withTimeoutOrNull(timeoutMs) { loginFlow(account, password, kickOthers) }
-                    ?: LoginResult.Failed("登入等太久", _screens.value)
+                    ?: LoginResult.Failed(withScreenText("登入等太久", _screens.value), _screens.value)
             } catch (e: SessionClosedException) {
-                LoginResult.Failed("PTT 把連線關掉了", _screens.value)
+                LoginResult.Failed(withScreenText("PTT 把連線關掉了", _screens.value), _screens.value)
             } catch (e: UnexpectedScreenException) {
                 LoginResult.Failed(e.message ?: "登入的畫面跟預期的不一樣", e.screen)
             }
         }
+
+    /**
+     * 登入失敗的 [message] 後面接著畫面上的字：停在認不出來的畫面時，那些字常常就是原因
+     * （登入被 activity.svc 拒絕：pttbbs logind 的 `activity_resume` 清掉畫面、印出原因，連線留一下就關，不收鍵）。認得出來的畫面不接。
+     */
+    private fun withScreenText(message: String, screen: Screen): String {
+        val lines = when (ScreenParser.parse(screen)) {
+            is Page.Unknown -> screen.lines
+            // 還在登入頁：代號那列下面的字（logind 的「抱歉，部份系統正在維護中」「系統過載」「由於人數過多」…）
+            is Page.Login -> screen.lines.drop(screen.lines.indexOfLast { it.contains("請輸入代號") } + 1)
+            else -> return message
+        }
+        val text = lines.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").take(SCREEN_TEXT_CHARS)
+        return if (text.isEmpty()) message else "$message：$text"
+    }
+
+    /**
+     * 登入途中 PTT 要使用者自己看、自己決定、自己打字的畫面，App 不替使用者答，停下來說原因；不是這種畫面回 null：
+     * - 使用者條款更新（pttbbs `register.c` 的 `ensure_user_agreement_version`：「使用者條款已經更新, 請重新檢視.」、
+     *   「請問您接受這份使用者條款嗎? (yes/no)」）
+     * - 沒有聯絡信箱、或要更新聯絡信箱（`check_register` → `change_contact_email`：標題「E-Mail」「E-Mail 認證」要打信箱）
+     * - 異常發文確認的問卷（`check_bad_clients`：標題「安全系統 / 異常發文確認」）
+     * - 信箱遠超出上限（`check_mailbox_quota` 的 `chkmailbox_tidy_limit`：「您保存信件數目 N 遠超出上限 M, 請整理」，整理到上限以下才放行）
+     */
+    private fun loginBlocker(screen: Screen): String? {
+        val first = screen.lines.first().trim()
+        return when {
+            screen.lines.any { it.contains("使用者條款已經更新") || it.contains("接受這份使用者條款") } -> LOGIN_NEEDS_AGREEMENT
+            first.startsWith("【") && first.contains("E-Mail") -> LOGIN_NEEDS_EMAIL
+            first.contains("異常發文確認") -> LOGIN_NEEDS_ANSWERS
+            screen.lines.any { it.contains("遠超出上限") } -> MAILBOX_OVER_LIMIT
+            else -> null
+        }
+    }
 
     private suspend fun loginFlow(account: String, password: String, kickOthers: Boolean): LoginResult {
         this.account = account.trim()
@@ -338,9 +378,20 @@ class Session(
             while (true) {
                 val page = awaitQuiet(after = answered)
                 answered = page.screen
+                loginBlocker(page.screen)?.let { return LoginResult.Failed(it, page.screen) }
                 when (page) {
                     is Page.MainMenu -> return LoginResult.Success
-                    is Page.Login -> return LoginResult.BadCredentials(page.error ?: BAD_CREDENTIALS)
+                    // 信箱超過上限（pttbbs `check_mailbox_quota`）：「您保存信件數目 N 超出上限 M, 請整理」之後直接打開信箱列表（`m_read`）。
+                    // 不在列表上按 Enter（那是讀信）：左鍵離開，登入接著走
+                    is Page.MailList -> send(Keys.LEFT)
+                    is Page.Login -> {
+                        // 密碼錯：第 21 列「密碼不對或無此帳號…」（pttbbs logind 的 `ERR_PASSWD`）
+                        page.error?.let { return LoginResult.BadCredentials(it) }
+                        // 開了兩階段驗證：第 21 列問驗證碼（logind 的 `TFA_PROMPT_MSG`），App 不支援
+                        if (page.screen.lines.any { it.contains("兩階段(2FA)") }) return LoginResult.Failed(TWO_FACTOR, page.screen)
+                        // 其他是 PTT 還在處理：第 21 列「正在檢查帳號與密碼...」（`draw_check_passwd`，帳密對了還要等 activity.svc 判定）、
+                        // 「密碼正確！ 開始登入系統...」（`draw_auth_success`，之後才換到 mbbsd 清畫面），等下一次畫面變化
+                    }
                     is Page.PasswordPrompt -> Unit // 伺服器還在處理密碼，等下一次畫面變化
                     // 照 [kickOthers] 答 y／n（pttbbs `multi_user_check`）。只答一次：答完先睡 0～5 秒才往下走，
                     // 這段時間畫面只多了回顯的 y／n、還是這個提示，再答一次的「y Enter」會被下一個畫面吃掉
@@ -792,7 +843,7 @@ class Session(
                 is Page.MainMenu -> press("C" + Keys.ENTER, p) { it is Page.ClassRoot }
                 is Page.BoardNamePrompt -> press(Keys.BACKSPACE.repeat(p.typed.length) + Keys.ENTER, p) { it !is Page.BoardNamePrompt }
                 is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
-                is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
+                is Page.PressAnyKey -> dismissOnTheWay(p)
                 is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
                 else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，走不到分類看板", p.screen)
@@ -1077,6 +1128,8 @@ class Session(
             afterSave(page, ArrayList(), signature = post.signature)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NotSavedException) {
+            throw e
         } catch (e: Exception) {
             throw PostUnconfirmedException(e)
         }
@@ -1193,6 +1246,8 @@ class Session(
         try {
             return afterSave(page, ArrayList(), signature = reply.signature)
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: NotSavedException) {
             throw e
         } catch (e: Exception) {
             throw PostUnconfirmedException(e)
@@ -1321,9 +1376,22 @@ class Session(
      */
     suspend fun push(board: String, article: ArticleRef, type: PushType, text: String, search: ArticleSearch? = null): Unit = navigate {
         val view = goToArticle(board, article, search)
-        var page = press("X", view) { it is Page.PushPrompt || it is Page.CommentPrompt || it is Page.PressAnyKey }
+        var page = press("X", view) { it is Page.PushPrompt || it is Page.CommentPrompt || it is Page.PressAnyKey || isForcedPushQuestion(it.screen) }
+        if (isForcedPushQuestion(page.screen)) {
+            // 板主在禁止推文的板：PTT 問要不要以管理身份強制推文。不替使用者用管理身份推，答預設的不要（Enter），PTT 回到文章
+            press(Keys.ENTER, page) { it is Page.ArticleView || it is Page.ArticleList }
+            throw RefusedException("此板目前禁止推文；要以管理身份強制推文請到終端畫面", page.screen)
+        }
         if (page is Page.PressAnyKey) failWith(page, "PTT 不讓推文")
         if (page is Page.PushPrompt) {
+            // 板上不給噓（pttbbs `BRD_NO_DOWNVOTE`）：選單沒有「2.給它噓聲」，答 2 PTT 會默默換成 →。
+            // 這個選單取消不了（`vkey` 讀一個鍵，不是數字就當成預設的推），所以答 1 進到輸入框、再 Ctrl-C 清掉，什麼都不推
+            if (type == PushType.BOO && !page.screen.lines.last().contains("給它噓聲")) {
+                val input = press("1", page) { it is Page.CommentPrompt || it is Page.PressAnyKey }
+                if (input is Page.PressAnyKey) failWith(input, "PTT 不讓推文")
+                press(Keys.ctrl('C'), input) { it is Page.ArticleView || it is Page.ArticleList }
+                throw RefusedException("這個板不能噓，只能推或 →", page.screen)
+            }
             page = press((type.ordinal + 1).toString(), page) { it is Page.CommentPrompt || it is Page.PressAnyKey }
             if (page is Page.PressAnyKey) failWith(page, "PTT 不讓推文")
         }
@@ -1346,6 +1414,12 @@ class Session(
         }
     }
 
+    /**
+     * 板主在禁止推文的板按 `X`：最下面一列「此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: 」
+     * （pttbbs `comment` 的 `BRD_NO_COMMENTS`：板主、小組長、群組長才問，一般人是「抱歉, 禁止推文」）。
+     */
+    private fun isForcedPushQuestion(screen: Screen): Boolean = screen.lines.last().contains("要以管理身份強制")
+
     /** 推文輸入框（最下面一列「推 代號:」[prompt] 後面）裡打了的字；最下面一列不是這個輸入框是空的。 */
     private fun typedPush(screen: Screen, prompt: String): String =
         screen.lines.last().takeIf { it.startsWith(prompt) }?.substring(prompt.length)?.trim().orEmpty()
@@ -1353,13 +1427,16 @@ class Session(
     /**
      * 刪掉自己的文章（pttbbs `del_post`）：列表上游標移到序號 [index] 的那篇按 `d`，
      * 等「請確定刪除(Y/N)?[N]」（[Page.DeletePrompt]）答 y，列表上那篇的作者變成「-」、標題「(本文已被刪除) [代號]」。
-     * 真機答 y 之後是「請按任意鍵繼續」（同一張表單印「已刪除文章。」，或疊在列表上）：按掉它，看那篇是不是真的刪了，刪了就算成功。
+     * 看板上的人少的時候 PTT 不留那一列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）：那篇直接不見、後面的序號往前移一號，原序號換成別篇或沒了。
+     * 真機答 y 之後是「請按任意鍵繼續」（同一張表單印「已刪除文章。」，或疊在列表上）：按掉它，看那篇是不是真的刪了
+     * （變成「-」、或不見了），刪了就算成功。記著的列表序號可能都位移了：併列表時用 [sameArticlesAs] 看出來。
      * 不是自己的文章、或這個板不給刪時 PTT 一個字都不回（`DONOTHING`）：等 [SHORT_TIMEOUT_MS] 沒反應就丟例外。
      * [search] 有給的話 [index] 是那次搜尋結果裡的第幾筆（[cursorInBoard]）。
      */
     suspend fun deleteArticle(board: String, index: Int, search: ArticleSearch? = null): Page.ArticleList = navigate {
         val list = cursorInBoard(board, index, search)
         val at = list.cursor ?: index
+        val target = list.articles.firstOrNull { it.index == at }
         val prompt = pressOrNothing("d", list) { it is Page.DeletePrompt || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：只能刪自己的文章，有些板也不給自刪", list.screen)
         if (prompt is Page.PressAnyKey) failWith(prompt, "PTT 不讓刪")
@@ -1367,7 +1444,10 @@ class Session(
         if (after !is Page.PressAnyKey) return@navigate after as Page.ArticleList
         val message = noticeAboveAnyKey(after.screen)
         val back = press(Keys.ENTER, after) { it is Page.ArticleList } as Page.ArticleList
-        if (back.articles.firstOrNull { it.index == at }?.deleted != true) {
+        val now = back.articles.firstOrNull { it.index == at }
+        // 留著那列是「-」；沒留的話那個序號換成了別篇（作者或日期不一樣）、或是最後一篇就沒了
+        val removed = target != null && (now == null || (!now.deleted && (now.author != target.author || now.date != target.date)))
+        if (now?.deleted != true && !removed) {
             throw UnexpectedScreenException(message.ifEmpty { "文章沒有刪掉" }, after.screen)
         }
         back
@@ -1611,6 +1691,13 @@ class Session(
                     messages += anyKeyMessage(p.screen)
                     press(Keys.ENTER, p) { it !is Page.PressAnyKey }
                 }
+                // 存檔被內容檢查擋下（pttbbs `content_check_saved`：整頁「內容檢查 / 未送出」、任意鍵，然後回到編輯器讓人改）：
+                // 沒有存。放棄（Ctrl-X、a）回到列表，把 PTT 說的原因丟出來
+                is Page.Editor -> {
+                    val reason = messages.lastOrNull { it.isNotEmpty() }
+                    abortEditor(p)
+                    throw NotSavedException("PTT 沒有收下" + (reason?.let { "：$it" } ?: "，回到了編輯器") + "（沒有發出去）", p.screen)
+                }
                 // 過場（「文章 沒有 存入」之類的訊息、pttbbs 存檔前 sleep 一秒、「正在檢查檔案是否被修改過」）：等它變，不亂按
                 else -> if (withTimeoutOrNull(NUDGE_MS * 2) { nextScreen(p.screen) } == null) {
                     throw UnexpectedScreenException("存檔之後停在認不出來的畫面", p.screen)
@@ -1649,12 +1736,15 @@ class Session(
         if (aid == null) throw UnexpectedScreenException("讀不到這篇的文章代碼", box.screen)
         val list = goToList(board, null) ?: throw UnexpectedScreenException("回不到 $board 的文章列表", _screens.value)
         val prompt = press("#", list) { it.screen.lines.last().contains(AID_PROMPT) }
-        val found = press(aid + Keys.ENTER, prompt) {
-            (it is Page.ArticleList && it.isBoard(board) && !it.filtered && !it.screen.lines.last().contains(AID_PROMPT)) ||
-                it is Page.PressAnyKey
+        val jumped = { p: Page ->
+            (p is Page.ArticleList && p.isBoard(board) && !p.filtered && !p.screen.lines.last().contains(AID_PROMPT)) || p is Page.PressAnyKey
         }
+        val found = passSlowAlerts(press(aid + Keys.ENTER, prompt, jumped), jumped)
         if (found is Page.PressAnyKey) {
+            val refused = ScreenParser.activityAlert(found.screen)
             press(Keys.ENTER, found) { it is Page.ArticleList }
+            // 「使用限制 / 未搜尋」：PTT 不給找，說了原因
+            if (refused != null) throw RefusedException(refused.reason.ifEmpty { "PTT 現在不讓你找文章代碼" }, found.screen)
             throw UnexpectedScreenException("在看板裡找不到這篇，可能已經被刪了", found.screen)
         }
         found as Page.ArticleList
@@ -1667,6 +1757,20 @@ class Session(
         send(keys)
         if (withTimeoutOrNull(SHORT_TIMEOUT_MS) { nextScreen(from.screen) } == null) return null
         return awaitPage(predicate = expect)
+    }
+
+    /**
+     * [page] 是「使用限制」的「限速中」（[ScreenParser.activityAlert]，pttbbs `activity_slow_alert`）就按掉、接著等 [expect]：
+     * PTT 把原來的畫面畫回來，再照做原本的事（搜尋、查詢、進板、開文章）。按之前先打好的鍵會被它丟掉（`vkey_purge`），所以只在等的地方處理。
+     * 一次動作可能跳好幾次，最多 [MAX_STEPS] 次。不是的話原樣回傳；被拒絕的提示（其他狀態）交給呼叫的人。
+     */
+    private suspend fun passSlowAlerts(page: Page, expect: (Page) -> Boolean): Page {
+        var current = page
+        repeat(MAX_STEPS) {
+            if (current !is Page.PressAnyKey || ScreenParser.activityAlert(current.screen)?.slow != true) return current
+            current = press(Keys.ENTER, current, expect)
+        }
+        return current
     }
 
     /** 「[按任意鍵繼續]」的訊息擋下來：按掉它，把訊息（沒有就 [fallback]）丟出來。 */
@@ -1719,7 +1823,7 @@ class Session(
                 }
                 // 停在搜尋結果的話左鍵先退回整個列表，再按一次才離開看板：迴圈會多走一輪
                 is Page.ArticleList, is Page.ArticleView -> press(Keys.LEFT, p) { it !is Page.Unknown }
-                is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
+                is Page.PressAnyKey -> dismissOnTheWay(p)
                 // 分組討論區、信箱：左鍵一層一層退回主選單
                 is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
                 // 投票的畫面知道怎麼退（[leaveStray]）；其他認不出來的畫面不知道按了會怎樣：交給使用者在終端畫面處理
@@ -1750,9 +1854,8 @@ class Session(
     /** 在整個列表 [from] 上搜一次：按鍵、等提示、打關鍵字 Enter。回傳結果；找不到按掉訊息、回 null；別的訊息（搜尋服務異常之類）丟出來。 */
     private suspend fun runSearch(board: String, search: ArticleSearch, from: Page.ArticleList): Page.ArticleList? {
         val prompt = press(search.kind.key, from) { it.screen.lines.last().contains(search.kind.prompt) }
-        val result = press(search.query + Keys.ENTER, prompt) {
-            (it is Page.ArticleList && it.isBoard(board) && it.filtered) || it is Page.PressAnyKey
-        }
+        val searched = { p: Page -> (p is Page.ArticleList && p.isBoard(board) && p.filtered) || p is Page.PressAnyKey }
+        val result = passSlowAlerts(press(search.query + Keys.ENTER, prompt, searched), searched)
         if (result is Page.PressAnyKey) {
             // 「 ◆ 找不到符合條件的文章。 [按任意鍵繼續]」（`vshowmsg`，真機確認）：按掉它就回到整個列表
             val message = anyKeyMessage(result.screen)
@@ -1808,7 +1911,7 @@ class Session(
                 // 比一頁長的進板畫面（兩個 End 都被它吃掉）、進板時的訊息（pttbbs `say_enter_failed`：「您沒有進入此看板的權限！」）
                 is Page.PressAnyKey -> {
                     if (p.screen.lines.last().trim().startsWith("◆")) message = anyKeyMessage(p.screen)
-                    press(Keys.ENTER, p) { it !is Page.Unknown }
+                    dismissOnTheWay(p)
                 }
                 // 信箱、休閒聊天區：左鍵退回主選單，下一輪用主選單的 s
                 is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
@@ -1884,8 +1987,13 @@ class Session(
         val menu = goToMainMenu()
         val talk = press("t" + Keys.ENTER, menu, ::isTalkMenu)
         val prompt = pressMenuItem(talk, "休閒聊天區", "查詢網友") { p -> p.screen.lines.any { it.contains("請輸入使用者代號") } }
-        val result = press(clean(id) + Keys.ENTER, prompt) { p ->
-            isTalkMenu(p) || p is Page.PressAnyKey || p.screen.lines.any { it.contains("《ＩＤ暱稱》") }
+        val answered = { p: Page -> isTalkMenu(p) || p is Page.PressAnyKey || p.screen.lines.any { it.contains("《ＩＤ暱稱》") } }
+        val result = passSlowAlerts(press(clean(id) + Keys.ENTER, prompt, answered), answered)
+        // 「使用限制 / 查詢」：PTT 不給查（查太頻繁），說了原因、不印資料。按掉回到選單，把原因丟出來，不當成查無此人
+        ScreenParser.activityAlert(result.screen)?.let { refused ->
+            val back = press(Keys.ENTER, result) { isTalkMenu(it) || it is Page.PressAnyKey }
+            press(Keys.LEFT, if (isTalkMenu(back)) back else press(Keys.ENTER, back, ::isTalkMenu)) { it is Page.MainMenu }
+            throw RefusedException(refused.reason.ifEmpty { "PTT 現在不讓你查詢網友" }, result.screen)
         }
         val info = if (result.screen.lines.any { it.contains("《ＩＤ暱稱》") }) {
             // 印完才等任意鍵：等最下面那列出現提示，資料才齊（名片檔在後面）
@@ -2439,6 +2547,18 @@ class Session(
         press("a" + Keys.ENTER, prompt) { it !is Page.SavePrompt && it !is Page.Editor && it !is Page.Unknown }
     }
 
+    /**
+     * 走到別頁途中的「按任意鍵繼續」：按掉。信箱超過上限時在私人信件區按左鍵，PTT 先說「您保存信件數目 N 超出上限 M, 請整理」、
+     * 再把游標移到 R、不讓離開（pttbbs `menu.c` 的 `menu_cmd_left`）：App 不刪信，走不出去，按掉之後丟 [RefusedException]。
+     */
+    private suspend fun dismissOnTheWay(p: Page.PressAnyKey): Page {
+        if (p.screen.lines.any { it.contains("保存信件數目") && it.contains("超出上限") }) {
+            press(Keys.ENTER, p) { it !is Page.PressAnyKey }
+            throw RefusedException(MAILBOX_OVER_LIMIT, p.screen)
+        }
+        return press(Keys.ENTER, p) { it !is Page.Unknown }
+    }
+
     /** 走到主選單：看板、文章、我的最愛、分類、信箱、休閒聊天區、個人設定區按左鍵一層一層退出來。 */
     private suspend fun goToMainMenu(): Page.MainMenu {
         var page = awaitQuiet()
@@ -2448,7 +2568,7 @@ class Session(
                 is Page.BoardNamePrompt -> press(Keys.BACKSPACE.repeat(p.typed.length) + Keys.ENTER, p) { it !is Page.BoardNamePrompt }
                 is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
                 is Page.MoveFavoritePrompt -> press(Keys.ENTER, p) { it !is Page.MoveFavoritePrompt }
-                is Page.PressAnyKey -> press(Keys.ENTER, p) { it !is Page.Unknown }
+                is Page.PressAnyKey -> dismissOnTheWay(p)
                 is Page.Favorites, is Page.ArticleList, is Page.ArticleView, is Page.ClassRoot, is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu ->
                     press(Keys.LEFT, p) { it !is Page.Unknown }
                 else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，走不到主選單", p.screen)
@@ -2498,6 +2618,9 @@ class Session(
 
         /** 刪文、改標題、編輯這些 PTT 不給做時一個字都不回的操作：等多久沒反應就算了。 */
         const val SHORT_TIMEOUT_MS = 4_000L
+
+        /** 登入失敗的訊息最多接畫面上的幾個字（[withScreenText]）。 */
+        private const val SCREEN_TEXT_CHARS = 200
 
         /**
          * 收到水球之後試送第一個鍵（[sendPastWaterBall]）：等多久 PTT 一個 byte 都沒回，就算那個鍵被拿去收掉水球了。
@@ -2602,6 +2725,15 @@ class Session(
         val BOARD_NAME_CHARS = Regex("""[A-Za-z0-9_\-]+""")
 
         const val BAD_CREDENTIALS = "密碼不對或無此帳號"
+
+        /** 登入途中 PTT 要使用者自己處理的畫面（[loginBlocker]）。 */
+        const val LOGIN_NEEDS_AGREEMENT = "PTT 的使用者條款更新了，要你本人看過、同意才能繼續：請先用其他客戶端登入一次同意條款，再回來用 App"
+        const val LOGIN_NEEDS_EMAIL = "PTT 要你先填（或更新）聯絡信箱才能繼續：請先用其他客戶端登入一次填好，再回來用 App"
+        const val LOGIN_NEEDS_ANSWERS = "PTT 要你先回答「異常發文確認」的問題才能繼續：請先用其他客戶端登入一次回答，再回來用 App"
+        const val MAILBOX_OVER_LIMIT = "信箱的信超過上限，PTT 要先整理（刪掉一些信）才讓你繼續：App 不能刪信，請到終端畫面或用其他客戶端整理信箱"
+
+        /** 帳號開了兩階段驗證（2FA）：App 不支援，登入停在 PTT 問驗證碼的地方。 */
+        const val TWO_FACTOR = "這個帳號開了兩階段驗證（2FA），App 還不支援：請在 PTT 的個人設定關掉兩階段認證，或用其他客戶端登入"
 
         /** pttbbs `select_read` 找不到時的訊息。 */
         const val NO_RESULTS = "找不到符合條件的文章"

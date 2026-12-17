@@ -150,6 +150,19 @@ object ScreenParser {
     fun userListHeads(screen: Screen): List<String> = (USER_LIST_FIRST_ROW until screen.rows - 1).map { screen.text(it, 0, USER_LIST_ID_COLS) }
 
     /**
+     * 整頁的「使用限制」提示（pttbbs `contentcheck.c` 的 `activity_alert` → `alert_screen`，照原始碼寫的）：第 0 列 `vs_hdr2(" 使用限制 ", 狀態)`，
+     * 第 2 列起紅字的原因、再下面是站方的說明，最下面「請按任意鍵繼續」（`pressanykey`）。狀態是「限速中」（`activity_slow_alert`）就是 [ActivityAlert.slow]。
+     * 原因是第 1 列以下第一段不空的字。不是這個畫面回 null。
+     */
+    fun activityAlert(screen: Screen): ActivityAlert? {
+        // 標題兩邊有沒有【】都認（`vs_hdr2` 沒有）
+        val title = screen.lines.first().trim().removePrefix("【").trim()
+        if (!title.startsWith("使用限制") || !screen.lines.last().contains("按任意鍵繼續")) return null
+        val reason = screen.lines.drop(1).dropLast(1).map { it.trim() }.dropWhile { it.isEmpty() }.takeWhile { it.isNotEmpty() }.joinToString(" ")
+        return ActivityAlert(slow = title.contains("限速中"), reason = reason)
+    }
+
+    /**
      * 使用者名單這一頁第一列的編號（pttbbs `userlist_renderer` 的 `num`：游標一格之後靠右的 7～8 格）；讀不出來是 null。
      * PgDn 翻過最後一頁會繞回第一頁（`userlist_cmd_pgdn`），這個編號就變小。
      */
@@ -459,16 +472,23 @@ object ScreenParser {
      * 7      隱板記號
      * 8～9   未讀「ˇ」（全形，佔兩欄）
      * 10～22 板名
-     * 23～29 分類（4 欄）、空白、「◎」看板／「Σ」群組／「☆」連結
-     * 30～63 中文敘述
+     * 23～29 分類（4 欄）、空白、「◎」看板／「Σ」群組（連結的「＠」只有站長與群組長看得到）
+     * 30～63 中文敘述：右邊可能有黃色的「[投票中]」「[樂透]」（`brdlist_desc_tag`），敘述太長時先截成「…」，標記不算標題
      * 64～66 人氣：「爆!」「HOT」「10 」「 3 」「   」——後面緊接著板主，沒有空格（真機：「爆!rayccccc/P…」）；顏色見 [Popularity]
      * 67～   板主（太長截成「…」）
      * ```
      *
      * 目錄（資料夾）另外畫（`brdlist_folder`）：「%7d %c MyFavFolder  目錄 □標題」，標題從第 30 欄起。
+     * 沒有權限進去的板另外畫（`brdlist_hidden`）：「%7dX%c 板名 [隱板] <目前無法進入此看板>」（或「[禁入]」），分類欄是那個原因，沒有人氣與板主。
      * 分隔線（`brdlist_separator`）也有序號：「%7d %c ------------      -----…」，板名的位置是一串「-」，不是看板，跳過。
      */
     private fun boards(screen: Screen): List<Board> = (LIST_FIRST_ROW until screen.rows - 1).mapNotNull { boardRow(screen, it) }
+
+    /**
+     * 看板敘述右邊的黃色標記拿掉（pttbbs `board.c` 的 `brdlist_desc_tag`：開著的投票「[投票中]」、收注中的樂透「[樂透]」，
+     * `brdlist_format_tag_desc` 靠在敘述欄最右邊；敘述放不下時先截成「…」，那個「…」照留）。
+     */
+    private fun withoutBoardTag(desc: String): String = BOARD_TAG.replace(desc.trimEnd(), "").trim()
 
     /** 看板列表的游標：第 0 欄是「>」（或舊式的「●」）的那一列的序號。 */
     private fun boardCursor(screen: Screen): Int? = (LIST_FIRST_ROW until screen.rows - 1)
@@ -479,6 +499,11 @@ object ScreenParser {
         val index = screen.text(row, 0, 7).filter { it.isDigit() }.toIntOrNull() ?: return null
         val name = screen.text(row, 10, 23).trim().ifEmpty { return null }
         if (name.all { it == '-' }) return null // 分隔線
+        // 沒有權限進去的板（`brdlist_hidden`）：分類欄的位置是「[隱板]」或「[禁入]」，後面「<目前無法進入此看板>」
+        val locked = screen.text(row, 23, 30).trim()
+        if (locked == "[隱板]" || locked == "[禁入]") {
+            return Board(index = index, name = name, category = "", title = "$locked ${screen.text(row, 30).trim()}".trim())
+        }
         // 我的最愛的目錄是「□」（brdlist_folder）；分類看板裡的子分類是「Σ」（BRD_GROUPBOARD，有類別欄）
         val symbol = screen.text(row, 27, 30).trim()
         val isFolder = symbol == "□" || symbol == "Σ"
@@ -486,7 +511,7 @@ object ScreenParser {
             index = index,
             name = name,
             category = if (symbol == "□") "" else screen.text(row, 23, 27).trim(),
-            title = (if (symbol == "□") screen.text(row, 30) else screen.text(row, 30, 64)).trim(),
+            title = if (symbol == "□") screen.text(row, 30).trim() else withoutBoardTag(screen.text(row, 30, 64)),
             unread = screen.text(row, 8, 10).contains('ˇ'),
             isFolder = isFolder,
             popularity = if (symbol == "□") null else popularity(screen, row),
@@ -626,7 +651,7 @@ object ScreenParser {
      * 10～16 序號 %7d
      * 17     隱板記號
      * 18～19 「ˇ」有新文章（全形）、「D 」選取、或空白
-     * 20～59 中文敘述（40 欄）
+     * 20～59 中文敘述（40 欄；右邊可能有「[投票中]」「[樂透]」，同 [boardRow]）
      * 61～   板主
      * ```
      * 第二個值是游標在不在這一列。
@@ -635,7 +660,7 @@ object ScreenParser {
         (CLASS_FIRST_ROW until screen.rows - 1).mapNotNull { row ->
             val number = screen.text(row, 10, 17)
             val index = number.filter { it.isDigit() }.toIntOrNull() ?: return@mapNotNull null
-            val title = screen.text(row, 20, 60).trim().ifEmpty { return@mapNotNull null }
+            val title = withoutBoardTag(screen.text(row, 20, 60)).ifEmpty { return@mapNotNull null }
             val cursor = number.first() == '>' || number.first() == '●'
             ClassEntry(index, title, unread = screen.text(row, 18, 20).contains('ˇ')) to cursor
         }
@@ -694,6 +719,9 @@ object ScreenParser {
 
     /** 使用者名單一列的序號、記號、代號在前面這幾欄裡（序號 7 格、空一格、記號 2 格、代號 13 格），後面是暱稱。 */
     private const val USER_LIST_ID_COLS = 24
+
+    /** 看板敘述右邊的標記（[withoutBoardTag]）。 */
+    private val BOARD_TAG = Regex("""\s*\[(投票中|樂透)]$""")
 
     /** 使用者名單上呼叫器是關閉的記號（[pagerOf]）：「*」，與還沒換新的 mbbsd 畫的「-」「W」。 */
     private const val OFF_MARKS = "*-W"

@@ -30,7 +30,10 @@ class WebSocketTransportTest {
         val ptt = fake("hello")
         val transport = WebSocketTransport(client, url = ptt.url)
         transport.connect()
-        assertEquals("https://term.ptt.cc", ptt.takeRequest().headers["Origin"])
+        val request = ptt.takeRequest()
+        assertEquals("https://term.ptt.cc", request.headers["Origin"])
+        // 報上 App 的名字（PTT 交給 activity.svc 分辨是不是腳本），不是函式庫預設的「okhttp/…」
+        assertEquals("QuietPTT", request.headers["User-Agent"])
         transport.close()
     }
 

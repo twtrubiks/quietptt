@@ -5,7 +5,19 @@ import org.junit.Test
 
 /** 往下捲載入的那頁併進列表：照序號排、重複的用新的、置底文在最後。 */
 class ArticleMergeTest {
-    private fun row(index: Int?, push: Int? = null, title: String = "第 $index 篇") = ArticleSummary(index, null, push, "11/07", "someone", title)
+    private fun row(index: Int?, push: Int? = null, title: String = "第 $index 篇", author: String = "someone", date: String = "11/07") =
+        ArticleSummary(index, null, push, date, author, title)
+
+    @Test
+    fun aRowTakenOutOfTheBoardShiftsTheNumbers() {
+        // 刪文沒留「-」那列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）：後面的往前移一號，同一個序號換成別篇，記著的要整份換掉
+        val listed = listOf(row(5, author = "a"), row(6, author = "b"), row(7, author = "c"))
+        assertEquals(false, listed.sameArticlesAs(listOf(row(5, author = "a"), row(6, author = "c"))))
+        // 留著「-」那列、推文數或標題變了都還是同一篇
+        assertEquals(true, listed.sameArticlesAs(listOf(row(6, author = "-", title = "(本文已被刪除) [b]"), row(7, author = "c", push = 9, title = "改過"))))
+        // 沒有重疊的序號也算
+        assertEquals(true, listed.sameArticlesAs(listOf(row(8, author = "d"))))
+    }
 
     @Test
     fun olderPageGoesInFrontAndPinnedStayLast() {

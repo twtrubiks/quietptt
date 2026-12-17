@@ -14,49 +14,11 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 
 ## A. ptt.cc 現在就可能碰到，會出錯
 
-### A1. 開了兩階段驗證（2FA）的帳號登不進去
-
-- App：`ScreenParser` 的 `Prompt` 沒有 2FA，`Session.login` 只看到第 20 列「請輸入代號」就回 `BadCredentials`（「密碼不對或無此帳號」）。自動登入、背景回來的重登也一樣。
-- pttbbs：`daemon/logind/logind.c`，帳密對、`u_2fa` 開著時（`AUTH_RESULT_NEED_2FA`）在第 22 列畫「請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):」（`TFA_PROMPT_MSG`），
-  打錯畫「驗證碼錯誤！請確認後重新輸入。」（`7665e5cd`、`5bb97f4e`、`baa163dd`、`0e16ec8f`）。`U_2FA_NEWIP` 只有 IP 跟上次一樣才跳過，手機常換 IP。
-- 個人設定區有「(2)FA 設定兩階段認證」。確定，限開了 2FA 的帳號。
-
-### A2. 回站外寄來的信，最後多一頁確認
+### A1. 回站外寄來的信，最後多一頁確認
 
 - App：`MailScreen.kt` 的 `canReply` 只擋「[」「-」開頭的寄件人，站外信也有回信鈕；`Session.finishMail` 認不得多出來的那頁。`docs/spec.md` 寫不做寄站外。
 - pttbbs：`mail.c` 的 `mail_ui_send_internet`（`7cca8ea7`）：存檔、選簽名檔之後清畫面問「信件即將寄給 … 確定要寄出嗎? (Y/N) [Y]」（讀一個鍵，n 以外都寄出）。
 - 影響：App 約 3 秒後報「可能寄出了」，PTT 還停在那頁等鍵，之後每個操作都說認不出畫面。確定，只在回站外信時。要嘛擋掉站外信的回信，要嘛認這頁。
-
-### A3. 「使用限制」「限速中」的整頁提示
-
-- pttbbs：`activity_slow_alert` → `alert_screen("使用限制", " 限速中 ")`（`f369626a`）：先 `vkey_purge()` 丟掉已經送出的鍵、再任意鍵，按掉之後**繼續做**。
-  `select_read`（看板裡搜尋）、`select_by_aid`（`#`）、`enter_board`、`read_post` 都會叫。查網友 `my_query` 先 `activity_nav_track`（`c72e2902`），被拒時整頁「使用限制 / 查詢」加任意鍵、不印資料。
-  登入被 activity.svc 拒絕（logind `activity_resume`，`b4d9a0ef`）：清畫面印原因，連線留著一段時間才關、不收鍵。
-- App：
-  - `Session.runSearch`、`cursorInBoard` 的 `#`：把任意鍵當成「被拒絕」，按掉後等沒有搜尋結果的列表，等到逾時；`#` 誤報找不到這篇。
-  - `Session.lookUpUser`：沒看到《ＩＤ暱稱》就回 null，查網友說查無此人，寄信前誤報「PTT 上沒有這個帳號」；被限速時按掉提示後等不到【休閒聊天區】，報走不到。
-  - `Session.login`：被拒時回「等了 15 秒還沒等到預期的畫面」，原因只在終端畫面裡。
-- 只在被限速、被拒時。可能。
-
-### A4. 看板敘述右邊多了「[投票中]」「[樂透]」
-
-- App：`ScreenParser.boardRow` 把第 30～63 欄整段當看板標題；分類根目錄的 `ClassEntry` 把 40 格敘述當標題。
-- pttbbs：`board.c` 的 `brdlist_desc_tag`、`brdlist_format_tag_desc`（`879a6f80`、`80005ed9`）：有開著的投票標黃色「[投票中]」，否則樂透收注中標「[樂透]」（群組板不標），
-  靠在敘述欄最右邊；敘述太長就截成「…」（投票中超過 25 格、樂透超過 27 格）。
-- 影響：我的最愛、分類、即時熱門、`/` 關鍵字結果裡，那些板的標題後面多一段空白加標記，長標題被提早截短。不會壞，顯示不對。
-
-### A5. 刪文可能不留「-」那一列
-
-- App：`Session.deleteArticle` 刪完要看到原序號那篇變成 `deleted` 才算成功，不然丟錯誤；`mergedWith`、打序號 Enter 開文章都假設序號不會位移。
-- pttbbs：`731ff8f0` 起只看 `SAFE_ARTICLE_DELETE_NUSER`（`include/common.h` 預設 50，`sample/pttbbs.conf` 沒設）：看板上當下不到這麼多人，刪掉的那列直接從 .DIR 拿掉，後面的序號往前移一號。
-- 影響（ptt.cc 沒自己設這個值的話）：Test 這種小板自刪其實成功了，App 卻報錯（`--e2e-write` 也會失敗）；小板只要有人刪文，App 記住的列表就錯位，可能開錯篇。可能。
-
-### A6. 密碼送出後的空窗可能被當成密碼錯
-
-- App：`Session.login` 認為伺服器還在處理密碼時畫面仍是 `PasswordPrompt`；實際上畫面安靜 80 ms 看到的是 `Page.Login`，就回密碼錯。
-- pttbbs：logind 的 `draw_check_passwd` 把第 21 列換成「正在檢查帳號與密碼...」；帳密對了之後先問 activity.svc（`activity_start_query`，最多 `ACTIVITY_SVC_VERDICT_MS` 250 ms，`b4d9a0ef`、`756513f7`），
-  這段時間畫面只剩第 20 列「請輸入代號…」，判定之後才畫「密碼正確！ 開始登入系統...」。
-- 影響：偶發地把正確密碼說成密碼錯。可能。
 
 ## B. 要站方開了設定才會發生（PTT2 已經開了）
 
@@ -95,22 +57,17 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 
 - `674d8e2f`：預設 1，狀態列照舊；設 0 變成「║插入│aip║」。App 的 `EDITOR_STATUS` 要四個字母，發文、回文、編輯、寫信的編輯器全部認不出來。
 
-## C. App 一直沒處理的（pttbbs 沒改，但 App 會卡住或說錯）
+## 先不修（使用者決定跳過）
 
-- 板主在禁止推文的板按 X：`bbs.c`（`db2e6d86`）先問「此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: 」。`Session.push` 認不出，等到逾時。一般人還是「抱歉, 禁止推文」。
-- 看板不給噓（`BRD_NO_DOWNVOTE`）：選單不列「2.給它噓聲」，答 2 被 PTT 默默改成 →。App 選噓，送出去的是 →。
-- 存檔被內容檢查擋下（`edit.c` `content_check_saved`）：跳警告、任意鍵、回到編輯器。發文、回文、編輯共用的 `Session.afterSave` 沒處理回到編輯器，會說「可能已經發出去」（寫信的 `finishMail` 有處理）。
-- 信箱超過上限（`check_mailbox_quota`）：登入時跳「您保存信件數目 N 超出上限 M, 請整理」直接進信箱，超過 40 倍要整理到不超過才放行；【私人信件區】按左鍵只把游標移到 R、不離開。App 登入一直推 Enter 到逾時，`goToMainMenu` 從私人信件區退不出來。
-- 登入途中要打字的畫面：使用者條款更新（要打 y）、沒有聯絡信箱（`check_register`）、`check_bad_clients` 問卷。App 推 Enter 過不去，登入失敗。
-- 沒有權限的看板（`brdlist_hidden`）畫成「X」＋「[隱板]」「[禁入]」＋「<目前無法進入此看板>」：App 當成一般看板列出來，分類欄是被切開的「[隱」。
-- 連線特徵：WebSocket 的 User-Agent 是 OkHttp 預設的、SSH 是 JSch 預設的識別字串，翻頁都加送 Ctrl-L。pttbbs 把 User-Agent 的程式名稱傳給 activity.svc 分辨腳本（`64c719e7`、`756513f7`），
-  被 CPU 上限踢掉的連線會回報（`8c494928`，commit 說的是看文章時一直送重畫的 bot）。activity.svc 的規則不在原始碼裡，App 會不會被當成腳本限速沒辦法確認。
+### 開了兩階段驗證（2FA）的帳號登不進去
+
+- App：不輸入驗證碼。`Session.login` 認得 PTT 問驗證碼的畫面，回 `LoginResult.Failed`「這個帳號開了兩階段驗證（2FA），App 還不支援…」（`Session.TWO_FACTOR`）。
+- pttbbs：`daemon/logind/logind.c`，帳密對、`u_2fa` 開著時（`AUTH_RESULT_NEED_2FA`）在第 22 列畫「請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):」（`TFA_PROMPT_MSG`），
+  打錯畫「驗證碼錯誤！請確認後重新輸入。」（`7665e5cd`、`5bb97f4e`、`baa163dd`、`0e16ec8f`）。`U_2FA_NEWIP` 只有 IP 跟上次一樣才跳過，手機常換 IP。
+- 個人設定區有「(2)FA 設定兩階段認證」。確定，限開了 2FA 的帳號。
 
 ## D. 只是註解或文件過時
 
-- 看板列表：人氣欄沒人的板一律三個空白，沒有「V」（`879a6f80`，投票改用 A4 的標記；`Models.kt`、`docs/spec.md`「我的最愛」）。
-  「爆」一萬人以上的四種色一律會出現、1000～1999 人是 `1;37`（`1e3d2ddb`、`2c2f8beb`；`Models.kt`、`HomeScreen.kt`、spec 說要站方開 `EXTRA_HOTBOARD_COLORS`）。
-  看板連結的記號是「＠」、只有站長和群組長看得到（`d1df0f75`；`ScreenParser` 註解寫「☆」）。
 - `Session.kt`、`docs/spec.md`「分組討論區」說「只有一個看板的分類 PTT 直接進那個板」：pttbbs 沒有這個邏輯，是【分類看板】那一項本身就是看板。spec「即時熱門看板」說沒有專用的鍵：Ctrl-Z 再按 `t` 可以到（App 用不到）。
 - 刪文只剩整頁表單（`c5874f53`）：`ScreenParser`、`Session`、`Page.kt`、spec 還寫「疊在列表上」的問法也認。
 - 文摘搬進精華區（`c0ce95bf`）：`ScreenParser` 標記列表裡的「*」「#」不會出現了。還沒投票的人，標題列中間是「本看板投票中,請按 V 投票」（`879a6f80`），spec 說中間是板標題不完全對。

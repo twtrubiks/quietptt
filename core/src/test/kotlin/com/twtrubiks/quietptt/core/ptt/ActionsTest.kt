@@ -322,6 +322,33 @@ class ActionsTest {
     }
 
     @Test
+    fun aModeratorOnAClosedBoardIsNotPushedForcibly() = runBlocking {
+        // 板主在禁止推文的板：不替使用者用管理身份推，答預設的不要、說原因
+        val ptt = bbs(ARTICLE, moderatorOnClosedBoard = true)
+        val session = connect(ptt)
+        val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "公告") } }
+            .exceptionOrNull()
+        assertTrue("$e", e is RefusedException && e.message!!.contains("禁止推文"))
+        assertEquals(listOf("X", "\r"), ptt.received)
+    }
+
+    @Test
+    fun booingWhereBoosAreOffIsCancelledNotTurnedIntoAnArrow() = runBlocking {
+        // 選單沒有「2.給它噓聲」：答 2 PTT 會默默換成 →。答 1 進輸入框、Ctrl-C 清掉，什麼都不推
+        val ptt = bbs(ARTICLE, noBoo = true)
+        val session = connect(ptt)
+        val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.BOO, "噓") } }
+            .exceptionOrNull()
+        assertTrue("$e", e is RefusedException && e.message!!.contains("不能噓"))
+        assertEquals(listOf("X", "1", Keys.ctrl('C')), ptt.received)
+        // 推照樣可以
+        val ptt2 = bbs(ARTICLE, noBoo = true)
+        val session2 = connect(ptt2)
+        withTimeout(TEST_TIMEOUT_MS) { session2.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "推") }
+        assertEquals(listOf("X", "1", "推", "\r", "y\r"), ptt2.received)
+    }
+
+    @Test
     fun aPushThatJustFitsIsSent() = runBlocking {
         val ptt = bbs(ARTICLE)
         val session = connect(ptt)
@@ -440,6 +467,16 @@ class ActionsTest {
     }
 
     @Test
+    fun aDeleteThatLeavesNoRowStillCounts() = runBlocking {
+        // 看板上人少時 PTT 不留「-」那列：那個序號換成下一篇。不是同一篇（作者、日期不一樣）就是刪掉了
+        val ptt = bbs(LIST, deleteForm = true, deleteRemoves = true)
+        val session = connect(ptt)
+        val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 153897) }
+        assertEquals("mizukawa", list.articles.first { it.index == 153897 }.author)
+        assertEquals(listOf("153897\r", "d", "y\r", "\r"), ptt.received)
+    }
+
+    @Test
     fun deleteInTheFullScreenForm() = runBlocking {
         // 真機（整個畫面的表單）：按 d 整個畫面清掉、第 4 列問；答 y 之後那列換成「已刪除文章。」、任意鍵，按掉回到列表
         val ptt = bbs(LIST, deleteForm = true)
@@ -474,6 +511,28 @@ class ActionsTest {
         val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 1, search) }
         assertTrue(list.articles.first { it.index == 153897 }.deleted)
         assertEquals(listOf("a", "chanifa\r", "Q", "\r", Keys.LEFT, "#", "1f2-Ab_9\r", "d", "y\r"), ptt.received)
+    }
+
+    @Test
+    fun aSlowedAidSearchStillJumpsToTheArticle() = runBlocking {
+        val ptt = bbs(LIST, aidAlert = "限速中")
+        val session = connect(ptt)
+        val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 1, ArticleSearch(SearchKind.AUTHOR, "chanifa")) }
+        assertTrue(list.articles.first { it.index == 153897 }.deleted)
+        assertEquals(listOf("a", "chanifa\r", "Q", "\r", Keys.LEFT, "#", "1f2-Ab_9\r", "\r", "d", "y\r"), ptt.received)
+    }
+
+    @Test
+    fun aRefusedAidSearchSaysWhy() = runBlocking {
+        val ptt = bbs(LIST, aidAlert = "未搜尋")
+        val session = connect(ptt)
+        try {
+            withTimeout(TEST_TIMEOUT_MS) { session.editTitle("MobileComm", 1, "新標題", ArticleSearch(SearchKind.AUTHOR, "chanifa")) }
+            fail("被拒絕不該成功")
+        } catch (e: RefusedException) {
+            assertEquals("操作太快，請放慢速度。", e.message)
+        }
+        assertEquals(listOf("#", "1f2-Ab_9\r", "\r"), ptt.received.takeLast(3))
     }
 
     @Test
@@ -654,9 +713,13 @@ class ActionsTest {
         mine: Boolean = true,
         deleteNotice: Boolean = false,
         deleteForm: Boolean = false,
+        deleteRemoves: Boolean = false,
         file: List<String> = EDITOR_FILE,
         aidGone: Boolean = false,
+        aidAlert: String? = null,
         pushPrompt: String = "推 someone:",
+        moderatorOnClosedBoard: Boolean = false,
+        noBoo: Boolean = false,
         pushRoom: Int = 53,
     ): FakePtt {
         var at = first
@@ -718,11 +781,16 @@ class ActionsTest {
                 at == KEYWORD_RESULTS && input == Keys.LEFT -> ALL_BOARDS
                 // 推文
                 at == ARTICLE && input == "X" -> when {
+                    // 板主在禁止推文的板（pttbbs `comment` 的 `BRD_NO_COMMENTS`）：問要不要以管理身份強制推文，Enter 是不要
+                    moderatorOnClosedBoard -> FORCED_PUSH_QUESTION
                     !canPush -> PUSH_DENIED
+                    noBoo -> PUSH_TYPE_PROMPT_NO_BOO
                     owner -> replaceRow(COMMENT_PROMPT, 23, "→" + pushPrompt.drop(1))
                     else -> PUSH_TYPE_PROMPT
                 }
                 at == PUSH_DENIED && input == "\r" -> ARTICLE
+                at == FORCED_PUSH_QUESTION && input == "\r" -> ARTICLE
+                at == PUSH_TYPE_PROMPT_NO_BOO && input.length == 1 -> replaceRow(COMMENT_PROMPT, 23, pushPrompt)
                 at == PUSH_TYPE_PROMPT && input == "2" -> replaceRow(COMMENT_PROMPT, 23, "噓" + pushPrompt.drop(1))
                 at == PUSH_TYPE_PROMPT && input.length == 1 -> replaceRow(COMMENT_PROMPT, 23, pushPrompt)
                 // 推文輸入框：打字回顯、Ctrl-C 清掉回到文章、Enter 問確定
@@ -731,7 +799,8 @@ class ActionsTest {
                     ARTICLE
                 }
                 at.startsWith(ARTICLE_BODY) && at != ARTICLE && at != COMMENT_CONFIRM && input == "\r" -> COMMENT_CONFIRM
-                at.startsWith(ARTICLE_BODY) && at != ARTICLE && at != COMMENT_CONFIRM && at != PUSH_TYPE_PROMPT && at != PUSH_DENIED -> {
+                at.startsWith(ARTICLE_BODY) && at != ARTICLE && at != COMMENT_CONFIRM && at != PUSH_TYPE_PROMPT && at != PUSH_DENIED &&
+                    at != PUSH_TYPE_PROMPT_NO_BOO && at != FORCED_PUSH_QUESTION -> {
                     val line = at.lines()[23].let { it.substring(0, it.indexOf(':') + 1) }
                     pushed = typed(input)
                     replaceRow(ARTICLE, 23, line + pushed)
@@ -744,6 +813,12 @@ class ActionsTest {
                 at == RESULTS_INFO && input == "\r" -> RESULTS
                 at == RESULTS && input == Keys.LEFT -> LIST
                 at == LIST && input == "#" -> AID_ASK
+                // 「使用限制」（pttbbs `select_by_aid` 的 `activity_nav_track`）：限速中按掉之後照樣跳過去，其他是拒絕、回到列表
+                at == AID_ASK && input == "1f2-Ab_9\r" && aidAlert != null -> Fixtures.activityAlert(aidAlert, "操作太快，請放慢速度。")
+                at.startsWith("  使用限制") && input == "\r" -> {
+                    show(AID_ASK)
+                    if (aidAlert == "限速中") LIST_ON_153897 else LIST
+                }
                 at == AID_ASK && input == "1f2-Ab_9\r" && !aidGone -> LIST_ON_153897
                 at == AID_ASK && input.endsWith("\r") -> AID_NOT_FOUND
                 at == AID_NOT_FOUND && input == "\r" -> LIST
@@ -760,7 +835,8 @@ class ActionsTest {
                 at == LIST_ON_153897 && input == "d" -> if (deleteForm) DELETE_FORM else replaceRow(LIST_ON_153897, 1, "請確定刪除(Y/N)?[N] ")
                 // 真機：整個畫面的表單，答 y 之後同一張表單印「已刪除文章。」、任意鍵
                 at == DELETE_FORM && input == "y\r" -> DELETE_FORM_DONE
-                at == DELETE_FORM_DONE && input == "\r" -> LIST_DELETED
+                // 看板上人少：刪掉的那列不留，後面的往前移一號（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）
+                at == DELETE_FORM_DONE && input == "\r" -> if (deleteRemoves) LIST_REMOVED else LIST_DELETED
                 // 真機：刪掉之後列表上疊一個「請按任意鍵繼續」（列表沒清掉）
                 at.startsWith(LIST_HEADER) && at.lines()[1].startsWith("請確定刪除") && input == "y\r" ->
                     if (deleteNotice) DELETED_NOTICE else LIST_DELETED
@@ -892,6 +968,8 @@ class ActionsTest {
         val LIST_HEADER = LIST.lines()[0]
         val LIST_ON_153897 = LIST.replace(">153909", " 153909").replace(" 153897", ">153897")
         val LIST_DELETED = replaceRow(LIST_ON_153897, 8, Fixtures.articleRow(153897, push = "34", mark = '+', date = "11/06", author = "-", title = "(本文已被刪除) [chanifa]", cursor = ">"))
+        /** 刪掉的那列不留：153897 換成原本的下一篇（mizukawa 的 153898）。 */
+        val LIST_REMOVED = replaceRow(LIST_ON_153897, 8, Fixtures.articleRow(153897, push = "12", mark = '+', date = "11/06", author = "mizukawa", title = "[購機] 安卓機選擇", cursor = ">"))
         val DELETE_PROMPT = replaceRow(LIST, 1, "請確定刪除(Y/N)?[N] ")
         val DELETE_FORM = Fixtures.text("delete-form")
         val DELETE_FORM_DONE = Fixtures.text("delete-form-done")
@@ -949,6 +1027,9 @@ class ActionsTest {
         val PUSH_TYPE_PROMPT = replaceRow(ARTICLE, 23, "您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]? ")
         val COMMENT_PROMPT = replaceRow(ARTICLE, 23, "推 someone:")
         val COMMENT_CONFIRM = replaceRow(ARTICLE, 23, "推 someone:嘘一下                                        確定[y/N]:")
+        /** 板上不給噓（`BRD_NO_DOWNVOTE`）：選單沒有「2.給它噓聲」。 */
+        val PUSH_TYPE_PROMPT_NO_BOO = replaceRow(ARTICLE, 23, "您覺得這篇文章 1.值得推薦 3.只加→註解 [1]? ")
+        val FORCED_PUSH_QUESTION = replaceRow(ARTICLE, 23, "此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: ")
         val PUSH_DENIED = replaceRow(ARTICLE, 23, " ◆ 本板禁止快速連續推文，請再等 42 秒                  [按任意鍵繼續]")
 
         /** 照 pttbbs `brdlist_coldefs` 排一列看板：序號 7 欄、空白、未讀 2 欄、板名 13 欄、分類 4 欄、空白、◎、標題。 */

@@ -121,6 +121,18 @@ class PostTest {
     }
 
     @Test
+    fun aPostTheContentCheckRefusesIsNotOut() = runBlocking {
+        // 存檔被內容檢查擋下、回到編輯器：沒有存，放棄（Ctrl-X、a）回到列表，說 PTT 的原因；不說成「可能已經發出去」
+        val ptt = gossiping(refused = true)
+        val session = connect(ptt)
+        val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.post("Gossiping", NewPost(category = null, title = "不給過", body = "")) } }
+            .exceptionOrNull()
+        assertTrue("$e", e is NotSavedException && e.message!!.contains("內容含有本站禁止的字詞。"))
+        assertEquals(listOf(Keys.ctrl('X'), "a\r", "\r"), ptt.received.takeLast(3))
+        assertTrue("${session.page}", session.page is Page.ArticleList)
+    }
+
+    @Test
     fun noCategoryIsJustEnter() = runBlocking {
         val ptt = gossiping()
         val session = connect(ptt)
@@ -171,7 +183,7 @@ class PostTest {
     }
 
     /** 停在 Gossiping 列表的假 PTT：Ctrl-P 進表單、Enter 兩次取消；打了標題進編輯器，Ctrl-X 存檔、問簽名檔、回列表。 */
-    private fun gossiping(canPost: Boolean = true, strangeAfterSave: Boolean = false, template: Boolean = false): FakePtt {
+    private fun gossiping(canPost: Boolean = true, strangeAfterSave: Boolean = false, template: Boolean = false, refused: Boolean = false): FakePtt {
         var at = LIST
         return FakePtt(LIST) { input ->
             Thread.sleep(LAG_MS)
@@ -187,7 +199,11 @@ class PostTest {
                 // 打內文：編輯器把字畫上去（哪一列都好，畫面變了就行）
                 at.endsWith(EDITOR_STATUS) -> replaceRow(EDITOR, 0, input.replace("\r", " "))
                 at == SAVE_PROMPT && input == "s\r" -> if (strangeAfterSave) STRANGE else SIGNATURE_PROMPT
-                at == SIGNATURE_PROMPT && input.endsWith("\r") -> SAVED
+                // 內容檢查不給過（pttbbs `content_check_saved`）：整頁提示、任意鍵，回到編輯器讓人改
+                at == SIGNATURE_PROMPT && input.endsWith("\r") -> if (refused) CONTENT_REFUSED else SAVED
+                at == CONTENT_REFUSED && input == "\r" -> EDITOR
+                at == SAVE_PROMPT && input == "a\r" -> ABORTED
+                at == ABORTED && input == "\r" -> LIST
                 at == SAVED && input == "\r" -> LIST
                 else -> null
             }
@@ -230,6 +246,8 @@ class PostTest {
         val ANONYMOUS_PROMPT = replaceRow(List(24) { "" }.joinToString("\n"), 1, "請輸入你想用的ID，或直接按[Enter]暱名，或按[r][R]用真名：")
         val CONFIRM_PROMPT = replaceRow(replaceRow(List(24) { "" }.joinToString("\n"), 3, "使用名稱: someone"), 4, "確定[y/N]? ")
         val SAVED = replaceRow(List(24) { "" }.joinToString("\n"), 23, "                               請按任意鍵繼續")
+        val CONTENT_REFUSED = Fixtures.alertScreen("內容檢查", "未送出", "內容含有本站禁止的字詞。")
+        val ABORTED = replaceRow(replaceRow(List(24) { "" }.joinToString("\n"), 1, "文章 沒有 存入"), 23, "                               請按任意鍵繼續")
         val NO_PERMISSION = replaceRow(LIST, 23, " ◆ 無法發文: 您在本看板沒有發表文章權限" + " ".repeat(20) + "[按任意鍵繼續]")
     }
 }

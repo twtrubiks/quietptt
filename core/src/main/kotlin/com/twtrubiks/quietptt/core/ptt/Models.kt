@@ -19,10 +19,10 @@ data class Board(
 
 /**
  * 看板列表的人氣欄（pttbbs `mbbsd/board.c` 的 `col_nuser`，照原始碼寫的）。[text] 是 PTT 印的字，「爆!」拿掉「!」：
- * 1～99 人印人數，100 人以上「HOT」，1000 人以上「爆」；沒人但在投票是「V」，冷靜中是「靜」。
+ * 1～99 人印人數，100 人以上「HOT」，1000 人以上「爆」；冷靜中是「靜」，沒人是空白（投票中標在敘述右邊，見 `ScreenParser`）。
  * [fg]、[bold] 是那幾個字在 PTT 上的顏色（ANSI 0～7，[bold] 是 `1;3x` 的亮色）：PTT 靠顏色分級，只看字分不出是哪一級——
- * 11～50 人亮黃、51～99 人亮紅；HOT 與 1000 人以上的爆是亮白、2000 人以上亮紅、5000 人以上亮藍
- * （站方開了 `EXTRA_HOTBOARD_COLORS` 的話，一萬人以上依序是亮青、亮綠、亮黃、亮紫）。
+ * 11～50 人亮黃、51～99 人亮紅；HOT 是粗體預設色；爆照 `hot_count_color`：1000 人以上亮白、2000 亮紅、5000 亮藍、
+ * 一萬亮青、三萬亮綠、六萬亮黃、十萬亮紫。
  */
 data class Popularity(val text: String, val fg: Int = Attr.DEFAULT_FG, val bold: Boolean = false)
 
@@ -100,6 +100,19 @@ fun List<ArticleSummary>.connectsWith(more: List<ArticleSummary>): Boolean {
     val theirs = more.mapNotNull { it.index }
     if (mine.isEmpty() || theirs.isEmpty()) return true
     return theirs.min() <= mine.max() + 1 && theirs.max() >= mine.min() - 1
+}
+
+/**
+ * [more] 跟目前列出來的，同一個序號是不是同一篇：兩邊都沒被刪、作者或日期卻不一樣，就是 PTT 把刪掉的那列拿掉、後面的往前移了
+ * （pttbbs `SAFE_ARTICLE_DELETE_NUSER`：看板上的人少於這個數時刪文不留「-」那一列），記著的序號都不對了，要整份換成 [more]。
+ * 被刪的（作者「-」）不比：留著那列時作者就是會變成「-」。標題、推文數會改，也不比。
+ */
+fun List<ArticleSummary>.sameArticlesAs(more: List<ArticleSummary>): Boolean {
+    val mine = filter { it.index != null && !it.deleted }.associateBy { it.index }
+    return more.none { theirs ->
+        val known = mine[theirs.index] ?: return@none false
+        !theirs.deleted && (known.author != theirs.author || known.date != theirs.date)
+    }
 }
 
 /** 要打開文章列表上的哪一篇：一般文章看序號；置底文沒有序號，看它是倒數第幾個。 */
@@ -382,3 +395,9 @@ data class PostOptions(val categories: List<String>)
 
 /** 找看板（`Session.searchBoards`）的結果：[truncated] 是板名補完的清單太長、PTT 只列了一頁（最後一格「...」），要多打幾個字。 */
 data class BoardSearchResult(val boards: List<Board>, val truncated: Boolean = false)
+
+/**
+ * 整頁的「使用限制」提示（[ScreenParser.activityAlert]）。[slow] 是「限速中」：activity.svc 要你慢一點，按掉之後 PTT 照做原本的事；
+ * 不是的話是拒絕（「未搜尋」「查詢」「未寄出」「未轉錄」），按掉之後回到原來的畫面、不做。[reason] 是 PTT 寫的原因（什麼、為什麼、到什麼時候）。
+ */
+data class ActivityAlert(val slow: Boolean, val reason: String)

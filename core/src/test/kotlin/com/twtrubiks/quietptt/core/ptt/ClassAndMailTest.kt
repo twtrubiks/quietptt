@@ -2,6 +2,7 @@ package com.twtrubiks.quietptt.core.ptt
 
 import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.transport.FakePtt
+import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
 import com.twtrubiks.quietptt.core.transport.WebSocketTransport
 import java.util.Collections
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +49,7 @@ class ClassAndMailTest {
      * [newMail]：PTT 有新信，有標題列的畫面都畫成「你有新信件」（[withNewMail]）。離開信箱（信箱列表按左鍵回私人信件區）時
      * PTT 再看一次最新 5 封（pttbbs `setmailalert`），這裡當作都讀過了，之後就不寫。
      */
-    private fun bbs(first: String, noMail: Boolean = false, mailList: String = MAIL_LIST, newMail: Boolean = false): FakePtt {
+    private fun bbs(first: String, noMail: Boolean = false, mailList: String = MAIL_LIST, newMail: Boolean = false, overLimit: Boolean = false): FakePtt {
         var at = first
         var alert = newMail
         fun drawn(screen: String) = if (alert) withNewMail(screen) else screen
@@ -80,6 +81,10 @@ class ClassAndMailTest {
                 at == MAIL_TWENTY && input == Keys.UP -> MAIL_TWENTY_ON_19
                 at == MAIL_TWENTY_ON_19 && input == Keys.END -> MAIL_TWENTY
                 at == MAIL_MENU_EMPTY && input == "\r" -> MAIL_MENU
+                // 信箱超過上限（pttbbs `menu_cmd_left`）：先說請整理，再把游標移到 R，不讓離開
+                at == MAIL_MENU && input == Keys.LEFT && overLimit ->
+                    replaceRow(MAIL_MENU, 23, " ◆ 您保存信件數目 120 超出上限 100, 請整理" + " ".repeat(20) + "[按任意鍵繼續]")
+                at.startsWith(MAIL_MENU.lines().first()) && at != MAIL_MENU && input == "\r" -> MAIL_MENU
                 at == MAIL_MENU && input == Keys.LEFT -> MAIN_MENU
                 at == MAIL_LIST && input == "1\r" -> MAIL_LIST_ON_1
                 at == MAIL_LIST && input == "2\r" -> MAIL_LIST_ON_2
@@ -220,6 +225,14 @@ class ClassAndMailTest {
         assertEquals("reader", header.board)
         assertEquals("R: 回你的信", header.title)
         assertEquals(listOf("2\r", "\r", Keys.LEFT), ptt.received)
+    }
+
+    @Test
+    fun aMailboxOverItsLimitCannotBeLeftAndSaysSo() {
+        val ptt = bbs(MAIL_MENU, overLimit = true)
+        val e = runCatching { run(ptt) { showFavorites() } }.exceptionOrNull()
+        assertTrue("$e", e is RefusedException && e.message == Session.MAILBOX_OVER_LIMIT)
+        assertEquals(listOf(Keys.LEFT, "\r"), ptt.received)
     }
 
     @Test

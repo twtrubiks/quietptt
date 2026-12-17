@@ -52,4 +52,15 @@ object Fixtures {
         val pushField = if (push.any { Screen.isWide(it) }) push else push.padStart(2)
         return cursor + number + " " + mark + pushField + "%-6.5s".format(date) + author.padEnd(13) + kind + " " + title
     }
+
+    /**
+     * 整頁的「使用限制」提示（pttbbs `contentcheck.c` 的 `alert_screen`：第 0 列 `vs_hdr2(" 使用限制 ", [status])`、空一列、
+     * 原因，最下面 `pressanykey`；照原始碼排的）。[status] 是「限速中」、「未搜尋」、「查詢」…。
+     */
+    fun activityAlert(status: String, reason: String): String = alertScreen("使用限制", status, reason)
+
+    /** pttbbs `alert_screen` 的整頁提示：第 0 列 [title] 與 [status]、空一列、[reason]，最下面「請按任意鍵繼續」（「內容檢查 / 未送出」也是這個）。 */
+    fun alertScreen(title: String, status: String, reason: String): String =
+        (listOf("  $title    $status", "", "  $reason", "") + List(19) { "" } + listOf("                               請按任意鍵繼續"))
+            .joinToString("\n")
 }

@@ -12,7 +12,7 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
- * WebSocket 連線：`wss://ws.ptt.cc/bbs`，要帶 `Origin: https://term.ptt.cc` 不然會被拒。
+ * WebSocket 連線：`wss://ws.ptt.cc/bbs`，要帶 `Origin: https://term.ptt.cc` 不然會被拒；User-Agent 是 [PttHost.CLIENT_NAME]。
  * 畫面以 binary frame 送來，一個 frame 就是一段 Big5-UAO bytes。
  *
  * [client] 由 App 提供（整個 App 一個 OkHttpClient）；`pingInterval` 要維持預設的 0，不送 ping。
@@ -27,7 +27,7 @@ class WebSocketTransport(
 
     override suspend fun connect() {
         val opened = CompletableDeferred<Unit>()
-        val request = Request.Builder().url(url).header("Origin", origin).build()
+        val request = Request.Builder().url(url).header("Origin", origin).header("User-Agent", PttHost.CLIENT_NAME).build()
         socket = client.newWebSocket(
             request,
             object : WebSocketListener() {

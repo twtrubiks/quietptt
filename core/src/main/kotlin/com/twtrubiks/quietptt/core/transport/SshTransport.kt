@@ -17,6 +17,7 @@ import kotlin.concurrent.thread
  * - 演算法只挑 Android 內建 JCE 就有的（ECDSA host key、DH group14、AES-CTR、HMAC-SHA2），不帶 BouncyCastle。
  *   ptt.cc 的 bbs-sshd 兩邊都有提供。連不上時先看是不是演算法協商失敗，再考慮加 BouncyCastle
  * - 不送 server-alive（keep-alive）
+ * - 識別字串是 [PttHost.SSH_CLIENT_VERSION]，不用 JSch 預設的
  */
 class SshTransport(
     private val host: String = PttHost.NAME,
@@ -40,6 +41,7 @@ class SshTransport(
             setConfig("mac.c2s", "hmac-sha2-256,hmac-sha2-512")
             setConfig("mac.s2c", "hmac-sha2-256,hmac-sha2-512")
             serverAliveInterval = 0
+            clientVersion = PttHost.SSH_CLIENT_VERSION
             connect(Transport.CONNECT_TIMEOUT_MS)
         }
         session = s
