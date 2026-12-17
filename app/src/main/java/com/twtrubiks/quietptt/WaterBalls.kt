@@ -170,7 +170,7 @@ fun waterStatusLabel(status: WaterStatus): String? = when (status) {
         WaterBallResult.SENT -> "已送出"
         WaterBallResult.PROBABLY_SENT -> "已送出（PTT 沒有回報結果）"
         WaterBallResult.OFFLINE -> "沒有送出：PTT 說對方不在站上"
-        WaterBallResult.NOT_FOUND -> "沒有送出：使用者名單上找不到對方（下站了；或隱身了，隱身的人只有在他是最後一個丟你水球的時候才回得了）"
+        WaterBallResult.NOT_FOUND -> "沒有送出：在使用者名單上找不到對方（不一定是下站：可能隱身了，或 PTT 的搜尋沒跳到他；他丟水球給你之後就回得了）"
         WaterBallResult.REJECTED -> "沒有送出：對方不收水球"
         WaterBallResult.FULL -> "沒有送出：對方有太多水球還沒看"
         WaterBallResult.FAILED -> "沒有送出：PTT 說沒丟到，等一下再試"

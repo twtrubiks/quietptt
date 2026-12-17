@@ -109,11 +109,14 @@ class Session(
      */
     @Volatile private var waterBallWaiting = false
 
-    /** 正在用 Ctrl-R 回水球（[replyToLastWaterBall]）。 */
+    /** 正在用 Ctrl-R 回水球（[replyWithCtrlR]）。 */
     @Volatile private var replaying = false
 
-    /** 這次連線最後一顆水球是誰丟來的（PTT 的 Ctrl-R 回的就是他）；還沒收過是 null。 */
-    @Volatile private var lastBallFrom: String? = null
+    /** 最新收到的畫面最下面一列是不是水球（[screens] 看不到，已經換回去了）。 */
+    @Volatile private var ballShowing = false
+
+    /** 這次連線跟誰有過水球（小寫；丟來的、丟出去的）：PTT 的 Ctrl-R 找得到他們，不用走名單（[replyWithCtrlR]）。 */
+    private val ballPeers: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** 用小主人的身分丟水球來的人（小寫；[ScreenParser.waterBallToAngel]）：不能從名單用自己的代號回他，那樣他就知道小天使是誰了。 */
     private val masters: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -179,12 +182,13 @@ class Session(
      */
     private fun publish(raw: Screen): WaterBall? {
         val (screen, ball) = waterBallWatch.pass(raw)
+        ballShowing = screen !== raw
         if (screen === raw || screen.lines != _screens.value.lines) _screens.value = screen
         if (ball != null) {
-            lastBallFrom = ball.from
+            ballPeers += ball.from.lowercase()
             if (ScreenParser.waterBallToAngel(raw)) masters += ball.from.lowercase() else masters -= ball.from.lowercase()
         }
-        // Ctrl-R 回水球時 PTT 把最後那顆再畫一次（[replyToLastWaterBall]）：不是新的。這一兩秒裡真的新來的也分不出來，不記
+        // Ctrl-R 回水球時 PTT 把最後那顆再畫一次（[replyWithCtrlR]）：不是新的。這一兩秒裡真的新來的也分不出來，不記
         return ball.takeUnless { replaying }
     }
 
@@ -1962,7 +1966,7 @@ class Session(
      * 對方同時登入好幾個：名單上每個連線一列，`my_write` 只認 `search_ulist_userid` 找到的那一個的 PTT，按到別列它說「對方已落跑了」（現在的原始碼 `search_ulist_userid_pid` 照那一列的連線找，不會這樣）
      * （自己收過水球時是打完內容才說，不問要不要丟）。所以說落跑就按掉、換名單上同一個代號的下一列再丟，最多 [USER_LIST_SAME_ID_ROWS] 列；
      * 都說落跑才是 [WaterBallResult.OFFLINE]。跳出認不得的任意鍵訊息把 PTT 的話丟出來。
-     * [id] 是這次連線最後一個丟水球來的人：不走名單，先在主選單用 Ctrl-R 回他（[replyToLastWaterBall]，快，隱身的人也回得了）；
+     * 這次連線跟 [id] 有過水球（[ballPeers]）：不走名單，先在主選單用 Ctrl-R 回他（[replyWithCtrlR]，快，隱身的人也回得了）；
      * 回不了、PTT 說落跑才照上面走名單。其他人名單上找不到（[WaterBallResult.NOT_FOUND]）：退回主選單後也試一次 Ctrl-R，那也不行才是找不到。
      * 小天使、小主人丟來的不在這裡回（[WaterBallResult.ANGEL]）：[id] 不是代號（小天使的是「暱稱小天使」）、是用小主人的身分丟來的人，一個鍵都不按；
      * Ctrl-R 問的是「再問一次: 」「回答小主人: 」也是，Ctrl-C 取消。
@@ -1978,13 +1982,13 @@ class Session(
         require(!target.equals(account, ignoreCase = true)) { "不能丟水球給自己" }
         // 小天使丟來的（「暱稱小天使」不是代號，名單上沒有）、小主人丟來的（從名單丟會露出自己的代號）：不碰 PTT
         if (!BARE_USER_ID.matches(target) || target.lowercase() in masters) return@navigate WaterBallResult.ANGEL
-        // 要回的就是最後丟水球來的人：先試 Ctrl-R（不用走名單，快很多）。回不了、PTT 說落跑（那個連線下站了，他可能還有別的連線）才走名單
-        val lastThrower = target.equals(lastBallFrom, ignoreCase = true)
-        if (lastThrower) {
+        // 跟他有過水球：先試 Ctrl-R（不用走名單，快很多）。回不了、PTT 說落跑（那個連線下站了，他可能還有別的連線）才走名單
+        val known = target.lowercase() in ballPeers
+        if (known) {
             val replied = try {
-                replyToLastWaterBall(target, message)
+                replyWithCtrlR(target, message)
             } catch (_: UnexpectedScreenException) {
-                null // 還沒答要丟就認不得畫面（例如蓋滿畫面的訊息視窗，pttbbs `chat_ui_write`）：沒丟，照名單的走法
+                null // 還沒送出就認不得畫面：沒丟，照名單的走法
             }
             if (replied != null && replied != WaterBallResult.OFFLINE) return@navigate replied
         }
@@ -2002,32 +2006,38 @@ class Session(
             }
             result
         }
-        // 名單上找不到：還沒試過 Ctrl-R 的話試一次（這裡沒看到的水球，PTT 那邊最後一顆可能就是他的；是小天使那一類的就不是他的）
-        if (viaList != WaterBallResult.NOT_FOUND || lastThrower) {
+        if (viaList == WaterBallResult.SENT || viaList == WaterBallResult.PROBABLY_SENT) ballPeers += target.lowercase()
+        // 名單上找不到：還沒試過 Ctrl-R 的話試一次（這裡沒看到的水球，PTT 那邊可能有他的；是小天使那一類的就不是他的）
+        if (viaList != WaterBallResult.NOT_FOUND || known) {
             viaList
         } else {
-            replyToLastWaterBall(target, message)?.takeIf { it != WaterBallResult.ANGEL } ?: WaterBallResult.NOT_FOUND
+            replyWithCtrlR(target, message)?.takeIf { it != WaterBallResult.ANGEL } ?: WaterBallResult.NOT_FOUND
         }
     }
 
     /**
-     * 用 Ctrl-R 回最後一顆水球（[target] 是最後丟水球來的人時先走這條；名單上找不到他時也走：隱身的人名單上看不到，卻丟得了水球給你）
-     * （PTT 照那顆水球記的連線找人，不看隱身）。在主選單按 Ctrl-R：
+     * 用 Ctrl-R 回水球（這次連線跟 [target] 有過水球時先走這條；名單上找不到他時也走：隱身的人名單上看不到，卻丟得了水球給你）
+     * （PTT 照那顆水球記的連線找人，不看隱身）。在主選單按 Ctrl-R，開的是蓋滿畫面的訊息視窗（pttbbs `chat.c` 的 `chat_ui_write`）就照 [replyInChatWindow]。
+     * 第 0 列問「訊息傳過去: 」的（pttbbs 現在的原始碼沒有，線上的版本不一定一樣，也認）照下面：
      * 1. 沒反應：PTT 這次連線沒有收過水球，回不了（回 null）
      * 2. 最下面一列把那顆水球再畫一次（不算新的，見 [publish]），第 0 列問「訊息傳過去: 」；
      *    自己的呼叫器是拔掉或防水時先問要不要打開，同 [throwWaterBall] 答 n
      * 3. 打內容 Enter → 第 0 列「丟代號: 內容 [Y/n]: 」：代號是 [target] 才答 y；是別人（最後丟水球來的不是他）答 n、回 null
      * 4. 結果同 [throwWaterBall]；做完 PTT 把原來的畫面畫回來
-     * 只認第 0 列問「訊息傳過去: 」的這種。pttbbs 現在的原始碼（`chat.c` 的 `chat_global_key_hook` → `chat_ui_write`）Ctrl-R 開的是蓋滿畫面的訊息視窗（上面一列對象的分頁、輸入列「丟代號: 」、打完直接送不再問、空行或 Ctrl-C 離開），App 不認這個畫面：
-     * 認不出來就 Ctrl-C、左鍵離開、報錯。
+     * 都不是的話 Ctrl-C、左鍵離開、報錯。
      */
-    private suspend fun replyToLastWaterBall(target: String, message: String): WaterBallResult? {
+    private suspend fun replyWithCtrlR(target: String, message: String): WaterBallResult? {
         val main = goToMainMenu()
+        var inWindow = false
         replaying = true
         try {
             var page = pressOrNothing(Keys.ctrl('R'), main) {
-                isReplyPrompt(it.screen) || isAngelPrompt(it.screen) || isPagerQuestion(it.screen) || it is Page.PressAnyKey
+                isChatReady(it.screen) || isReplyPrompt(it.screen) || isAngelPrompt(it.screen) || isPagerQuestion(it.screen) || it is Page.PressAnyKey
             } ?: return null
+            if (isChatWindow(page.screen)) {
+                inWindow = true
+                return replyInChatWindow(page, target, message)
+            }
             if (isPagerQuestion(page.screen)) {
                 page = press("n" + Keys.ENTER, page) { !isPagerQuestion(it.screen) }
                 if (!isReplyPrompt(page.screen) && !isAngelPrompt(page.screen)) return WaterBallResult.PAGER_OFF
@@ -2063,6 +2073,8 @@ class Session(
                         val screen = page.screen
                         page = when {
                             page is Page.MainMenu -> return@withContext
+                            // 訊息視窗：Ctrl-C 離開（跳著任意鍵的訊息時先收掉訊息，下一圈再離開）
+                            isChatWindow(screen) -> press(Keys.ctrl('C'), page) { true }
                             isWaterConfirm(screen) || isPagerQuestion(screen) -> press("n" + Keys.ENTER, page) { true }
                             isReplyPrompt(screen) || isAngelPrompt(screen) -> press(Keys.ctrl('C'), page) { true }
                             page is Page.PressAnyKey -> press(Keys.ENTER, page) { true }
@@ -2078,13 +2090,85 @@ class Session(
                 } catch (_: UnexpectedScreenException) {
                 } catch (_: SessionClosedException) {
                 } finally {
+                    // 訊息視窗是在「等一個鍵收掉水球」裡面開的話，離開視窗 PTT 把水球畫回來、還在等那個鍵：下一個鍵先試送
+                    if (inWindow && ballShowing) waterBallWaiting = true
                     replaying = false
                 }
             }
         }
     }
 
-    /** 第 0 列在問回水球的內容：「訊息傳過去: 」（pttbbs 現在的原始碼沒有這個提示，見 [replyToLastWaterBall]）。 */
+    /**
+     * 在 Ctrl-R 開的訊息視窗（[opened]）裡丟 [message] 給 [target]（pttbbs `chat.c` 的 `chat_ui_write`、`write_ui_on_input`）：
+     * 第 0 列「訊息對話  代號」是現在這一頁的對象，第 1 列是分頁，中間是紀錄，倒數第 3 列分隔線，倒數第 2 列是輸入列「丟代號: 」。
+     * 1. 開在別人那頁就按 Tab 一頁一頁換，標題與輸入列都是 [target] 才算；繞一圈都沒有回 null。
+     *    「全部訊息」那頁不用：它的對象是最近一個有動靜的人，打字途中別人丟來就換人了
+     * 2. 打內容，等它出現在輸入列，再按 Enter：視窗不再問要不要丟，直接送
+     * 3. 輸入列清空就是處理完了（結果先印、輸入列後畫）。看紀錄裡最後一則「自己丟的或系統訊息」（[chatOutcomes]）：
+     *    自己丟的是 [WaterBallResult.SENT]，系統訊息照 [waterBallFailure]；連列號都跟按 Enter 之前一樣就是不知道
+     * 按了 Enter 之後不丟例外（可能已經丟出去了）。離開視窗由 [replyWithCtrlR] 做。
+     * 開著視窗的時候別人丟來的水球 PTT 只印在視窗裡，App 不會提醒。
+     * **照原始碼寫的，沒有真機畫面**。
+     */
+    private suspend fun replyInChatWindow(opened: Page, target: String, message: String): WaterBallResult? {
+        var page = opened
+        val seen = HashSet<String>()
+        while (!isChatWith(page.screen, target)) {
+            val lines = page.screen.lines
+            // 他是小主人（分頁名「★小主人代號」、輸入列「回答小主人: 」，pttbbs `angel.c` 的 `angel_wmsg_tab_name`）：不回，也不能走名單（會露出自己的代號）
+            if (chatPeer(page.screen).removePrefix("★").equals("小主人$target", ignoreCase = true)) return WaterBallResult.ANGEL
+            // 同一個人有好幾個連線就有好幾頁，標題一樣，所以連分頁那列一起比；看過的那頁「*」（沒看的）會不見，不比
+            if (seen.size >= MAX_CHAT_TABS || !seen.add((lines[0] + lines[1]).replace("*", "").filterNot { it.isWhitespace() })) return null
+            page = pressOrNothing(Keys.TAB, page) { isChatReady(it.screen) } ?: return null
+        }
+        val typed = press(message, page) { isChatWith(it.screen, target) && chatInput(it.screen, target).isNotEmpty() }
+        val before = chatOutcomes(typed.screen)
+        send(Keys.ENTER)
+        val after = try {
+            awaitPage(after = typed.screen) {
+                (isChatWith(it.screen, target) && chatInput(it.screen, target).isEmpty()) || it.screen.lines.last().contains("任意鍵")
+            }
+        } catch (_: UnexpectedScreenException) {
+            return WaterBallResult.UNKNOWN
+        }
+        // 任意鍵的訊息都是送出之前擋下來的（內容檢查、系統異常）
+        if (after.screen.lines.last().contains("任意鍵")) return waterBallFailure(after.screen.lines.last()) ?: WaterBallResult.FAILED
+        val outcomes = chatOutcomes(after.screen)
+        val last = outcomes.lastOrNull()?.second
+        return when {
+            last == null || outcomes == before -> WaterBallResult.UNKNOWN
+            CHAT_SYSTEM.containsMatchIn(last) -> waterBallFailure(last) ?: WaterBallResult.FAILED
+            else -> WaterBallResult.SENT
+        }
+    }
+
+    /** Ctrl-R 的訊息視窗：第 0 列是「 訊息對話  對象」（pttbbs `CHAT_CAP_WRITE`，`vs_draw_hdr2` 沒有【】）。 */
+    private fun isChatWindow(screen: Screen): Boolean = screen.lines.first().trimStart().startsWith(CHAT_TITLE)
+
+    /** 訊息視窗畫到輸入列了（倒數第 2 列「丟代號: 」「回答小主人: 」「無對話對象: 」…，最後才畫）。 */
+    private fun isChatReady(screen: Screen): Boolean = isChatWindow(screen) && screen.lines[screen.rows - 2].contains(":")
+
+    /** 訊息視窗現在這一頁的對象：標題列「訊息對話」後面的字。 */
+    private fun chatPeer(screen: Screen): String = screen.lines.first().trim().removePrefix(CHAT_TITLE).trim()
+
+    /** 訊息視窗停在 [target] 那頁：標題列與輸入列「丟代號: 」都是他。 */
+    private fun isChatWith(screen: Screen, target: String): Boolean =
+        isChatWindow(screen) && chatPeer(screen).equals(target, ignoreCase = true) &&
+            screen.lines[screen.rows - 2].trimStart().startsWith("丟$target:", ignoreCase = true)
+
+    /** 訊息視窗輸入列上打到一半的字（[isChatWith] 才能叫）。 */
+    private fun chatInput(screen: Screen, target: String): String = screen.lines[screen.rows - 2].trim().drop("丟$target:".length).trim()
+
+    /**
+     * 訊息視窗的紀錄（第 2 列到分隔線前）裡自己丟的與系統訊息，連列號照畫面的順序；別人丟來的「時間 代號: 內容」不算。
+     * 自己丟的靠右、時間在最後面（「      內容 12:34」）；系統訊息時間在前面（[CHAT_SYSTEM]；pttbbs `chat_ui_default_render_rec`）。
+     * 連列號一起比：紀錄滿了 PTT 整個往上捲一列（`chat_ui_redraw_history`），同一分鐘丟一樣的內容，字一樣、列號不一樣
+     */
+    private fun chatOutcomes(screen: Screen): List<Pair<Int, String>> =
+        (2 until screen.rows - 3).map { it to screen.lines[it].trimEnd() }
+            .filter { (_, line) -> CHAT_SYSTEM.containsMatchIn(line) || CHAT_OUTGOING.containsMatchIn(line) }
+
+    /** 第 0 列在問回水球的內容：「訊息傳過去: 」（pttbbs 現在的原始碼沒有這個提示，見 [replyWithCtrlR]）。 */
     private fun isReplyPrompt(screen: Screen): Boolean = screen.lines.first().trimStart().startsWith("訊息傳過去")
 
     /**
@@ -2410,6 +2494,21 @@ class Session(
 
         /** 丟水球時同一個代號最多試名單上的幾列（對方同時登入好幾個）。 */
         const val USER_LIST_SAME_ID_ROWS = 5
+
+        /** Ctrl-R 的訊息視窗的標題（pttbbs `CHAT_CAP_WRITE`）。 */
+        private const val CHAT_TITLE = "訊息對話"
+
+        /** 訊息視窗裡找人最多看幾個分頁。 */
+        const val MAX_CHAT_TABS = 40
+
+        /**
+         * 訊息視窗的系統訊息：時間後面是「◆」（`chat_ui_print_sysmsg` 印的「◆ 對方拒收。」「◆ 對方已不在站上了。」），
+         * 或 `chat_write_deliver` 的錯誤原樣印出來的「糟糕! 沒打中! …」「糟糕! 對方不行了! …」「對方已不在站上了。」「系統連線服務異常，請稍候再試。」。
+         */
+        private val CHAT_SYSTEM = Regex("""^\d\d:\d\d (◆|糟糕|對方已不在站上|系統連線服務異常)""")
+
+        /** 訊息視窗裡自己丟的：靠右，時間在最後面。 */
+        private val CHAT_OUTGOING = Regex("""^\s+\S.* \d\d:\d\d$""")
 
         /** 一顆水球最多幾個 byte（pttbbs `my_write` 的 `getdata(…, 56, …)`：最多 55，留一格）。 */
         const val WATER_BALL_MAX_BYTES = 54

@@ -251,6 +251,112 @@ class WaterBallTest {
     }
 
     @Test
+    fun theChatWindowIsSwitchedToTheUserAndAnswered() = runBlocking {
+        // Ctrl-R 開的是訊息視窗，停在 other 那頁：按 Tab 換到 friend1，打內容、Enter，自己那則印出來就是送出了，Ctrl-C 離開
+        val ptt = bbs(window = ChatWindow(listOf("other", "friend1"), outcome = SENT_LINE))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("Friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), Keys.TAB, "安安", "\r", Keys.ctrl('C')), ptt.received)
+        assertTrue("${session.page}", session.page is Page.MainMenu)
+    }
+
+    @Test
+    fun aRefusalInTheChatWindowIsRejected() = runBlocking {
+        val ptt = bbs(window = ChatWindow(listOf("other", "friend1"), outcome = "12:35 ◆ 對方拒收。"))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.REJECTED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+    }
+
+    @Test
+    fun theChatWindowOpenedOnTheAllTabSwitchesToTheUser() = runBlocking {
+        // 開在「全部」那頁：輸入列也是「丟friend1: 」（最近有動靜的人），但打字途中別人丟來就換人了，不在這頁丟，Tab 換到 friend1
+        val ptt = bbs(window = ChatWindow(listOf("friend1", "other"), outcome = SENT_LINE, start = 0))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), Keys.TAB, "安安", "\r", Keys.ctrl('C')), ptt.received)
+    }
+
+    @Test
+    fun whenNoTabOfTheChatWindowIsTheUserTheListIsUsed() = runBlocking {
+        // 視窗裡沒有 friend1 那頁（PTT 最多記 16 個對象）：Tab 繞一圈回到看過的那頁就離開，改走名單
+        val ptt = bbs(window = ChatWindow(listOf("other", "third"), outcome = SENT_LINE))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), Keys.TAB, Keys.TAB, Keys.TAB, Keys.ctrl('C'), "t\r"), ptt.received.take(6))
+        assertEquals(1, ptt.received.count { it == Keys.ctrl('R') })
+    }
+
+    @Test
+    fun goneInTheChatWindowTriesTheList() = runBlocking {
+        // 視窗那頁的連線下站了（他可能還有別的連線）：照名單再丟。`chat_write_deliver` 的錯誤沒有「◆」，也要認得
+        for (gone in listOf("12:35 ◆ 對方已不在站上了。", "12:35 對方已不在站上了。")) {
+            val ptt = bbs(window = ChatWindow(listOf("friend1"), outcome = gone))
+            val session = connect(ptt)
+            withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+            receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+            assertEquals(gone, WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+            assertEquals(gone, listOf(Keys.ctrl('R'), "安安", "\r", Keys.ctrl('C'), "t\r"), ptt.received.take(5))
+        }
+    }
+
+    @Test
+    fun aSystemErrorInTheChatWindowIsAFailure() = runBlocking {
+        // `chat_write_deliver` 連不到站方的服務（`MSG_IPC_ERR`），原樣印出來、沒有「◆」：沒丟出去
+        val ptt = bbs(window = ChatWindow(listOf("friend1"), outcome = "12:35 系統連線服務異常，請稍候再試。"))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.FAILED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), "安安", "\r", Keys.ctrl('C')), ptt.received)
+    }
+
+    @Test
+    fun aMasterTabInTheChatWindowIsNotAnswered() = runBlocking {
+        // 這裡沒認出 friend1 是小主人，訊息視窗裡他那頁是「★小主人friend1」：不回，也不走名單（會露出自己的代號）
+        val ptt = bbs(window = ChatWindow(listOf("★小主人friend1"), outcome = SENT_LINE))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.ANGEL, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), Keys.ctrl('C')), ptt.received)
+    }
+
+    @Test
+    fun theSameTextInTheSameMinuteIsSentWhenTheFullLogScrolls() = runBlocking {
+        // 紀錄滿了：送出之後整個往上捲一列，最上面同一分鐘、一樣內容的那則捲掉，新的那則在最下面。字一樣、列號不一樣，是送出了
+        val full = listOf(SENT_LINE) + List(ChatWindow.LOG_ROWS - 1) { "12:35 friend1: 第${it}顆" }
+        val ptt = bbs(window = ChatWindow(listOf("friend1"), outcome = SENT_LINE, history = full))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+    }
+
+    @Test
+    fun aBallStillWaitingAfterTheChatWindowTakesTheNextKey() = runBlocking {
+        // 水球還在等一個鍵收掉的時候按 Ctrl-R：視窗是全域的鍵開的，不算那個鍵。離開視窗 PTT 把主選單連水球畫回來、還在等，
+        // 所以下一個鍵先只送第一個、被吃掉就整段再送
+        val ptt = bbs(window = ChatWindow(listOf("friend1"), outcome = SENT_LINE, waiting = true))
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
+        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
+        assertEquals(listOf(Keys.ctrl('R'), "安安", "\r", Keys.ctrl('C')), ptt.received)
+        withTimeout(TEST_TIMEOUT_MS) { session.send("t\r") }
+        awaitReceived(ptt, 6)
+        assertEquals(listOf("t", "t\r"), ptt.received.drop(4))
+        assertTrue("${session.page}", session.page is Page.TalkMenu)
+    }
+
+    @Test
     fun whenCtrlRWouldAnswerSomeoneElseTheLastThrowerGoesThroughTheList() = runBlocking {
         // 這裡看到最後一顆是 friend1 的，PTT 那邊最後一顆卻是別人的（沒記到的那顆）：Ctrl-R 不丟，走名單，名單之後不再按 Ctrl-R
         val ptt = bbs(lastFrom = "other")
@@ -395,6 +501,7 @@ class WaterBallTest {
 
     /**
      * [result] 是答 y 之後最下面一列的字（null：名單直接重畫，什麼都沒說）。[lastFrom] 是最後丟水球來的人（主選單的 Ctrl-R 回他，第 0 列問 [replyPrompt]，Ctrl-C 取消；null：沒收過）。
+     * 有 [window] 的話主選單的 Ctrl-R 開的是訊息視窗（[ChatWindow]）。
      * 名單上 MySelf（第 [ME_ROW] 列）的呼叫器是 [others]；丟得到的是 friend1 和 MySelf。
      */
     private fun bbs(
@@ -402,13 +509,20 @@ class WaterBallTest {
         others: PagerMode = PagerMode.ON,
         lastFrom: String? = null,
         replyPrompt: String = "訊息傳過去: ",
+        window: ChatWindow? = null,
     ): FakePtt {
         var at = "main"
         var cursor = FIRST_ROW
         var target = ""
+        // 還在等一個鍵收掉水球：那個鍵只收掉水球，什麼都不畫（pttbbs `chat_on_write_deliver` 的 `vkey()`）
+        var eating = 0
         fun list() = listWithCursor(cursor, others)
         return FakePtt(MAIN_MENU) { input ->
             Thread.sleep(LAG_MS)
+            if (eating > 0) {
+                eating--
+                return@FakePtt
+            }
             val next = when {
                 at == "main" && input == "t\r" -> "talk" to QueryUserTest.TALK_MENU
                 at == "talk" && input == "\r" -> "list" to list()
@@ -432,6 +546,29 @@ class WaterBallTest {
                 at == "anykey" && input == "\r" -> "list" to list()
                 at == "list" && input == Keys.LEFT -> "talk" to QueryUserTest.TALK_MENU
                 at == "talk" && input == Keys.LEFT -> "main" to MAIN_MENU
+                // 訊息視窗：Tab 換頁、friend1 那頁打內容 Enter 送出、Ctrl-C 離開
+                at == "main" && input == Keys.ctrl('R') && window != null -> "window" to window.screen()
+                at == "window" && input == Keys.TAB -> {
+                    window!!.tab = (window.tab + 1) % (window.peers.size + 1)
+                    "window" to window.screen()
+                }
+                at == "window" && input == "安安" && window!!.peer == "friend1" -> {
+                    window.input = input
+                    "window" to window.screen()
+                }
+                at == "window" && input == "\r" && window!!.input.isNotEmpty() -> {
+                    window.input = ""
+                    window.log += window.outcome
+                    "window" to window.screen()
+                }
+                at == "window" && input == Keys.ctrl('C') && window!!.waiting -> {
+                    // 把開視窗之前的畫面（主選單與還沒收掉的水球）一次畫回來（`vscr_restore`），還在等那個鍵
+                    at = "main"
+                    eating = 1
+                    sendRaw(FakePtt.render(MAIN_MENU) + ballBytes("friend1", "上一顆"))
+                    null
+                }
+                at == "window" && input == Keys.ctrl('C') -> "main" to MAIN_MENU
                 // Ctrl-R：最下面一列再畫一次 [lastFrom] 的水球，第 0 列問內容（沒收過水球就沒反應）
                 at == "main" && input == Keys.ctrl('R') && lastFrom != null -> "reply" to replaceRow(MAIN_MENU, 0, replyPrompt)
                 at == "reply" && input == Keys.ctrl('C') -> "main" to MAIN_MENU
@@ -449,6 +586,47 @@ class WaterBallTest {
                 show(next.second)
                 if (at == "reply") sendRaw(ballBytes(lastFrom!!, "上一顆"))
             }
+        }
+    }
+
+    /**
+     * Ctrl-R 開的訊息視窗（pttbbs `chat.c` 的 `chat_ui_write`；[bbs] 用）：分頁是「全部」加 [peers]（「★小主人代號」是小主人那頁），
+     * 開在第 [start] 頁（0 是「全部」），Tab 往右換、最後繞回「全部」。friend1 那頁打內容、Enter：紀錄（原本是 [history]）多一列 [outcome]，
+     * 滿 [LOG_ROWS] 列就整個往上捲（`chat_ui_redraw_history`）。
+     * [waiting]：開視窗的時候 PTT 正在等一個鍵收掉水球，離開之後還在等。
+     */
+    private class ChatWindow(
+        val peers: List<String>,
+        val outcome: String,
+        start: Int = 1,
+        history: List<String> = listOf("12:34 friend1: 上一顆"),
+        val waiting: Boolean = false,
+    ) {
+        var tab = start
+        var input = ""
+        val log = history.toMutableList()
+
+        /** 現在這一頁的對象（「全部」是 null）。 */
+        val peer: String? get() = if (tab == 0) null else peers[tab - 1]
+
+        fun screen(): String {
+            val title = peer ?: "全部訊息 (${peers.size} 位對象)"
+            val bar = (listOf(if (tab == 0) "[全部]" else " 全部 ") + peers.mapIndexed { i, p -> if (tab == i + 1) "[$p]" else " $p " }).joinToString(" ")
+            // 「全部」那頁的輸入列是最近有動靜的人（`write_ui_active_peer`）
+            val prompt = when {
+                peer == null -> "丟${peers.first()}: "
+                peer!!.startsWith("★小主人") -> "回答小主人: "
+                else -> "丟$peer: $input"
+            }
+            val shown = log.takeLast(LOG_ROWS)
+            val rows = listOf(" 訊息對話  $title", bar) + shown + List(LOG_ROWS - shown.size) { "" } +
+                listOf("─".repeat(30) + " ^Z 說明 ^C 離開 ", prompt, " 訊息對話  (Tab/S-Tab)切換對象 (^C/空行)離開")
+            return rows.joinToString("\n")
+        }
+
+        companion object {
+            /** 紀錄有幾列：第 2 列到倒數第 4 列（pttbbs `CCW_INIT_LINE`～`CCW_STOP_LINE`）。 */
+            const val LOG_ROWS = 19
         }
     }
 
@@ -547,6 +725,9 @@ class WaterBallTest {
         val THROWABLE = mapOf(ME_ROW to "MySelf", FRIEND_ROW to "friend1")
 
         val MAIN_MENU: String = Fixtures.text("main-menu")
+
+        /** 訊息視窗裡自己丟的「安安」：靠右，時間在最後面（pttbbs `chat_ui_default_render_rec`）。 */
+        val SENT_LINE = "安安 12:35".padStart(76)
 
         /** 使用者名單，游標「>」在第 [row] 列的最前面；MySelf 的呼叫器是 [me]。 */
         fun listWithCursor(row: Int, me: PagerMode = PagerMode.ON): String {
