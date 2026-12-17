@@ -284,7 +284,7 @@ fun ArticleScreen(
     /**
      * 「檢查新推文」：退出再進來（PTT 才會重讀檔案）。第一頁跟原本的一樣（本文沒改）的話，原本讀過的行都留著、捲動位置不動，
      * 只重讀第一頁，看過結尾的話再讀一次最後一頁（新的推文在那裡；新推文超過一頁時中間留一列缺的）。第一頁變了就從第一頁重來。
-     * [toEnd]：讀完捲到最下面（自己推完文要看到那則）。
+     * [toEnd]：還沒看過結尾也讀最後一頁，讀完捲到最下面（自己推完文要看到那則）；中間沒讀的留一列缺的。
      */
     suspend fun reload(toEnd: Boolean = false) {
         awaitIdle()
@@ -296,7 +296,7 @@ fun ArticleScreen(
             val page = session.reloadArticle(board, article, search)
             val first = ArticleText.EMPTY + page
             var next = if (old.lines.take(first.lines.size) == first.lines) old + page else first
-            if (old.end != null && !page.progress.isLast) next += session.articleEnd(board, article, search)
+            if ((toEnd || old.end != null) && !page.progress.isLast) next += session.articleEnd(board, article, search)
             text = next
             if (toEnd) {
                 jumping = true
