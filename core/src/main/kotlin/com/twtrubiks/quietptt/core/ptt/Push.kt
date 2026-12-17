@@ -1,5 +1,7 @@
 package com.twtrubiks.quietptt.core.ptt
 
+import com.twtrubiks.quietptt.core.terminal.Big5Uao
+
 import com.twtrubiks.quietptt.core.terminal.ColorSpan
 import com.twtrubiks.quietptt.core.terminal.Screen
 
@@ -98,9 +100,9 @@ val ArticleText.author: String?
 /**
  * 把文章的列切成本文、簽名檔與推文。認得出標頭（[header]）的話標頭那幾列與下面那條「───」不算本文（App 另外畫成標題卡）。
  *
- * 推文列照 pttbbs `mbbsd/bbs.c` `recommend` 與 `mbbsd/comments.c` `FormatCommentString` 的欄位切：
- * 0～1 標示（推／噓／→，全形佔兩欄）、2 空白、3 起代號、緊接「:」，然後內容補到第 66 欄、66 空白、67～77 時間「MM/DD HH:MM」
- * （`maxlength`＝78－3－6－1－6－代號長度，所以時間的位置跟代號多長無關）。
+ * 推文列照 pttbbs `mbbsd/bbs.c` `comment` 與 `bof/files/comment.c` `bof_bbs_format_comment` 的欄位切：
+ * 0～1 標示（推／噓／→，全形佔兩欄）、2 空白、3 起代號、緊接「: 」，然後內容補到第 66 欄、66 空白、67～77 時間「MM/DD HH:MM」
+ * （內容的寬度 `bof_bbs_comment_width`＝78－3－6－1－6－代號長度－1，所以時間的位置跟代號多長無關；能打幾個字見 [pushMaxBytes]）。
  * 代號後面補不補空白是**看板的設定**（`BRD_ALIGNEDCMT`）：開了補到 IDLEN＝12，「:」在第 15 欄（**真機**：MobileComm）；
  * 沒開「:」緊接代號（**真機**：Soft_Job「推 CaptPlanet: 不用了，謝謝」）。
  * 板上開了顯示 IP（`BRD_COMMENT_SHOWIP`）時內容少 15 欄：內容到第 50 欄、51～65 IP 靠右、66 空白、67～ 時間。
@@ -149,7 +151,7 @@ fun ArticleText.pushAnchors(): List<PushAnchor> {
 
 /**
  * 編輯器畫面上的一列 [row] 是不是文章頁看到的那列推文 [push]。
- * 推文在檔案裡帶著色碼（pttbbs `FormatCommentString`：`ESC[1;37m推 ESC[33m代號ESC[mESC[33m: 內容ESC[m 時間`），
+ * 推文在檔案裡帶著色碼（pttbbs `bof/files/comment.c` 的 `bof_bbs_format_comment`：`ESC[1;37m推 ESC[33m代號ESC[mESC[33m: 內容ESC[m 時間`），
  * 編輯器把 ESC 畫成「*」（`edit_outs_attr_n`），所以那列是「*[1;37m推 *[33m代號*[m*[33m: 內容*[m 時間」，
  * 色碼佔了位置、後面（時間、太長的內容）被切在第 79 欄。拿掉「*[…m」之後要是 [push] 的開頭、而且至少到「:」後面；
  * 最後一個字可能是被切一半的全形字，不算。
@@ -355,6 +357,38 @@ private fun isFull(content: String, width: Int): Boolean = widthOf(content.trimE
 
 /** 代號最長幾個字（pttbbs IDLEN）。 */
 private const val IDLEN = 12
+
+/**
+ * 推文最多幾個 byte（中文算 2）：pttbbs `comment` 輸入框的長度是 `bof_bbs_comment_width`（78 扣掉標示 3、日期 6、空白 1、時間 6、
+ * 代號、冒號後面的空白 1；看板開了顯示 IP 再扣 15），`getdata` 又少收一欄，所以是 60－代號長度（有 IP 再扣 15）。
+ * [id] 是自己的代號，[aligned] 是看板開了對齊（[pushesAligned]：代號補到 IDLEN）；不知道代號（空的）照最長的代號算。
+ * 放不下的字 PTT 直接丟掉、不說：`Session.push` 打完字會再對一次。
+ */
+fun pushMaxBytes(id: String, aligned: Boolean, showsIp: Boolean): Int {
+    val idWidth = if (aligned || id.isEmpty()) IDLEN else id.length.coerceAtMost(IDLEN)
+    return PUSH_ROOM - idWidth - if (showsIp) PUSH_IP_COLUMNS else 0
+}
+
+/**
+ * 推文輸入框最多收幾個 byte，照 PTT 問的「推 代號:」（[prompt]，對齊的板代號後面補了空白，小天使匿名是暱稱）算：60－代號那段的寬度，
+ * 有 IP 的板再扣 15。看不出這個板有沒有 IP，就用 PTT 實際收下的 [typedBytes] 判斷：放不下的字被丟掉之後，收下的最多差上限一欄，
+ * 比「有 IP」的上限還多就是沒有 IP。
+ */
+internal fun pushRoom(prompt: String, typedBytes: Int): Int {
+    val idWidth = Big5Uao.encode(prompt.trimEnd().drop(2).removeSuffix(":")).size
+    val withoutIp = PUSH_ROOM - idWidth
+    return if (typedBytes > withoutIp - PUSH_IP_COLUMNS) withoutIp else withoutIp - PUSH_IP_COLUMNS
+}
+
+/** 看板開了對齊（`BRD_ALIGNEDCMT`）：有一則推文的代號後面補了空白。代號短於 IDLEN 的人推過才看得出來，看不出來是 false。 */
+val ArticleText.pushesAligned: Boolean
+    get() = lines.any { line -> parsePush(line)?.let { line.indexOf(':', startIndex = 2) > 2 + it.push.user.length } == true }
+
+/** 推文輸入框扣掉代號之後收得下幾欄：78－3－6－1－6－1（冒號後面的空白）－1（`getdata` 少收的一欄）。 */
+private const val PUSH_ROOM = 60
+
+/** 開了顯示 IP（`BRD_COMMENT_SHOWIP`）的板推文少的欄數。 */
+private const val PUSH_IP_COLUMNS = 15
 
 /**
  * 離填滿還差幾欄以內算「滿的」。**真機**（MobileComm、Soft_Job、Stock 各一篇）：被切開的那列最多填到差 1～3 欄

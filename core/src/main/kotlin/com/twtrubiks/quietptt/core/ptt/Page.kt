@@ -79,7 +79,7 @@ sealed interface Page {
     data class TalkMenu(override val screen: Screen) : Page
 
     /**
-     * 使用者名單（【休閒聊天區】的「線上使用者列表」，pttbbs `talk.c` 的 `userlist`／`draw_pickup`；照原始碼與 BePTT 寫的，沒有真機畫面）：
+     * 使用者名單（【休閒聊天區】的「線上使用者列表」，pttbbs `talk.c` 的 `userlist`／`userlist_renderer`；照原始碼與 BePTT 寫的，沒有真機畫面）：
      * 第 0 列「【休閒聊天】」是列全部的人，「【好友列表】」（[friendsOnly]）只列好友，按 `f` 切換；`p` 切換自己的呼叫器、左鍵離開。
      */
     data class UserList(override val screen: Screen, val friendsOnly: Boolean = false) : Page

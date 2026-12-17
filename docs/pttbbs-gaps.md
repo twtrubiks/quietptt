@@ -14,41 +14,20 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 
 ## A. ptt.cc 現在就可能碰到，會出錯
 
-### A1. 使用者名單搜尋找不到在線上的人
-
-- App：`Session.inUserList` 按 `s` 打代號 Enter，PTT 跳到的那頁沒有他就 `pageDownTo` 只往後翻，最多 `USER_LIST_SEARCH_PAGES`（50）頁，翻完回 `NOT_FOUND`（「在使用者名單上找不到對方」）。
-- pttbbs：`talk.c` 的 `userlist_search_online_user` 用名單快照算「排第幾個」：只數排在他前面、名單上會畫出來的人；`pickup` 畫一般區時，沒畫出來的人也佔位置。所以只會跳到他前面，差幾頁 ≈ 排在他前面、名單上不畫的人數 ÷ 20。
-  - 不畫的人：隱身（任何人在名單按 `C` 就能隱身，下次登入還留著）、紫隱、把你設成壞人的、自己、朋友區與板友區的人（好友、與我為友、同板的）。
-  - 「朋友」排序的一般區**不是照代號排**，是 utmp slot 的順序（`userlist_refresh_snapshot` 只有「來源」排序才排；slot 由代號的 hash 找空位，`mbbsd/cache.c` `getnewutmpent`）。最近進過的板還記著時，`partition_bfriend` 把板友搬到最前面。
-  - 快照每 10 秒換一份（`USERLIST_SNAPSHOT_EXPIRE_SECS`）。他前面有人上下站，他的位置就前後移；往前移過目前這頁，只往後翻就再也翻不到。
-  - 他剛上站 10 秒內，快照裡還沒有他，搜尋不跳。他隱身、打的代號剛好是另一個線上的人代號的開頭時，補完會選到那個人。
-- 修法方向：
-  - 先查網友（`my_query`）：《目前動態》是「不在站上」就不翻，說「不在站上或隱身」（跟名單上看不到他的條件一樣，`isvisible_stat`）；有動態就一定在名單上。
-  - 翻頁上限照名單第 1 列「站上:N」算總頁數，或翻到編號繞回 1 就停；加時間上限。
-  - 每隔幾秒（或翻了幾頁還沒找到）重按一次 `s` 打代號，用新的快照重新定位。
-  - 回文章或信的作者時，在文章列表按 `w`（`b_call_in`）就能丟，不用走名單。
-
-### A2. 開了兩階段驗證（2FA）的帳號登不進去
+### A1. 開了兩階段驗證（2FA）的帳號登不進去
 
 - App：`ScreenParser` 的 `Prompt` 沒有 2FA，`Session.login` 只看到第 20 列「請輸入代號」就回 `BadCredentials`（「密碼不對或無此帳號」）。自動登入、背景回來的重登也一樣。
 - pttbbs：`daemon/logind/logind.c`，帳密對、`u_2fa` 開著時（`AUTH_RESULT_NEED_2FA`）在第 22 列畫「請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):」（`TFA_PROMPT_MSG`），
   打錯畫「驗證碼錯誤！請確認後重新輸入。」（`7665e5cd`、`5bb97f4e`、`baa163dd`、`0e16ec8f`）。`U_2FA_NEWIP` 只有 IP 跟上次一樣才跳過，手機常換 IP。
 - 個人設定區有「(2)FA 設定兩階段認證」。確定，限開了 2FA 的帳號。
 
-### A3. 推文長度上限 App 多放了 2 byte
-
-- App：`ArticleScreen.kt` 的 `pushProblem`：`PUSH_BYTES = 50`、`PUSH_BYTES_WITH_IP = 35`（`docs/spec.md`「推文」、`PushTextTest` 也是）。
-- pttbbs：`bbs.c` 的 `comment()` 用 `bof_bbs_comment_width`（`bof/files/comment.c`）＝ 78−3−6−1−6（有 IP 再 −15）− 代號長度 − 1（冒號後面的空白，`7e78409d`：PTT1 一直是這樣），
-  `getdata` 最多再收 `maxlength−1` 欄。實際能打的是 60 − 代號長度（有 IP 再 −15）：對齊的板（代號補到 12 字）是 48／33；不對齊的板看代號長度。
-- 影響：49～50 byte（IP 板 34～35）的推文 PTT 默默截掉，App 自動答 y，送出去的推文少了尾巴。不對齊的板、短代號的人反而擋得太嚴。確定。
-
-### A4. 回站外寄來的信，最後多一頁確認
+### A2. 回站外寄來的信，最後多一頁確認
 
 - App：`MailScreen.kt` 的 `canReply` 只擋「[」「-」開頭的寄件人，站外信也有回信鈕；`Session.finishMail` 認不得多出來的那頁。`docs/spec.md` 寫不做寄站外。
 - pttbbs：`mail.c` 的 `mail_ui_send_internet`（`7cca8ea7`）：存檔、選簽名檔之後清畫面問「信件即將寄給 … 確定要寄出嗎? (Y/N) [Y]」（讀一個鍵，n 以外都寄出）。
 - 影響：App 約 3 秒後報「可能寄出了」，PTT 還停在那頁等鍵，之後每個操作都說認不出畫面。確定，只在回站外信時。要嘛擋掉站外信的回信，要嘛認這頁。
 
-### A5. 「使用限制」「限速中」的整頁提示
+### A3. 「使用限制」「限速中」的整頁提示
 
 - pttbbs：`activity_slow_alert` → `alert_screen("使用限制", " 限速中 ")`（`f369626a`）：先 `vkey_purge()` 丟掉已經送出的鍵、再任意鍵，按掉之後**繼續做**。
   `select_read`（看板裡搜尋）、`select_by_aid`（`#`）、`enter_board`、`read_post` 都會叫。查網友 `my_query` 先 `activity_nav_track`（`c72e2902`），被拒時整頁「使用限制 / 查詢」加任意鍵、不印資料。
@@ -59,20 +38,20 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
   - `Session.login`：被拒時回「等了 15 秒還沒等到預期的畫面」，原因只在終端畫面裡。
 - 只在被限速、被拒時。可能。
 
-### A6. 看板敘述右邊多了「[投票中]」「[樂透]」
+### A4. 看板敘述右邊多了「[投票中]」「[樂透]」
 
 - App：`ScreenParser.boardRow` 把第 30～63 欄整段當看板標題；分類根目錄的 `ClassEntry` 把 40 格敘述當標題。
 - pttbbs：`board.c` 的 `brdlist_desc_tag`、`brdlist_format_tag_desc`（`879a6f80`、`80005ed9`）：有開著的投票標黃色「[投票中]」，否則樂透收注中標「[樂透]」（群組板不標），
   靠在敘述欄最右邊；敘述太長就截成「…」（投票中超過 25 格、樂透超過 27 格）。
 - 影響：我的最愛、分類、即時熱門、`/` 關鍵字結果裡，那些板的標題後面多一段空白加標記，長標題被提早截短。不會壞，顯示不對。
 
-### A7. 刪文可能不留「-」那一列
+### A5. 刪文可能不留「-」那一列
 
 - App：`Session.deleteArticle` 刪完要看到原序號那篇變成 `deleted` 才算成功，不然丟錯誤；`mergedWith`、打序號 Enter 開文章都假設序號不會位移。
 - pttbbs：`731ff8f0` 起只看 `SAFE_ARTICLE_DELETE_NUSER`（`include/common.h` 預設 50，`sample/pttbbs.conf` 沒設）：看板上當下不到這麼多人，刪掉的那列直接從 .DIR 拿掉，後面的序號往前移一號。
 - 影響（ptt.cc 沒自己設這個值的話）：Test 這種小板自刪其實成功了，App 卻報錯（`--e2e-write` 也會失敗）；小板只要有人刪文，App 記住的列表就錯位，可能開錯篇。可能。
 
-### A8. 密碼送出後的空窗可能被當成密碼錯
+### A6. 密碼送出後的空窗可能被當成密碼錯
 
 - App：`Session.login` 認為伺服器還在處理密碼時畫面仍是 `PasswordPrompt`；實際上畫面安靜 80 ms 看到的是 `Page.Login`，就回密碼錯。
 - pttbbs：logind 的 `draw_check_passwd` 把第 21 列換成「正在檢查帳號與密碼...」；帳密對了之後先問 activity.svc（`activity_start_query`，最多 `ACTIVITY_SVC_VERDICT_MS` 250 ms，`b4d9a0ef`、`756513f7`），
@@ -129,16 +108,14 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 
 ## D. 只是註解或文件過時
 
-- 看板列表：人氣欄沒人的板一律三個空白，沒有「V」（`879a6f80`，投票改用 A6 的標記；`Models.kt`、`docs/spec.md`「我的最愛」）。
+- 看板列表：人氣欄沒人的板一律三個空白，沒有「V」（`879a6f80`，投票改用 A4 的標記；`Models.kt`、`docs/spec.md`「我的最愛」）。
   「爆」一萬人以上的四種色一律會出現、1000～1999 人是 `1;37`（`1e3d2ddb`、`2c2f8beb`；`Models.kt`、`HomeScreen.kt`、spec 說要站方開 `EXTRA_HOTBOARD_COLORS`）。
   看板連結的記號是「＠」、只有站長和群組長看得到（`d1df0f75`；`ScreenParser` 註解寫「☆」）。
 - `Session.kt`、`docs/spec.md`「分組討論區」說「只有一個看板的分類 PTT 直接進那個板」：pttbbs 沒有這個邏輯，是【分類看板】那一項本身就是看板。spec「即時熱門看板」說沒有專用的鍵：Ctrl-Z 再按 `t` 可以到（App 用不到）。
 - 刪文只剩整頁表單（`c5874f53`）：`ScreenParser`、`Session`、`Page.kt`、spec 還寫「疊在列表上」的問法也認。
 - 文摘搬進精華區（`c0ce95bf`）：`ScreenParser` 標記列表裡的「*」「#」不會出現了。還沒投票的人，標題列中間是「本看板投票中,請按 V 投票」（`879a6f80`），spec 說中間是板標題不完全對。
-- 推文：函式是 `bbs.c` 的 `comment()`，那一列由 `bof/files/comment.c` 的 `bof_bbs_format_comment` 組（`f14acf1a`），`FormatCommentString` 已經刪掉（`Push.kt` 註解、spec「文章」寫的是 `recommend`、`FormatCommentString`）。
-  寬度公式要再扣冒號後的 1 個空白（見 A3）。板主刪掉的推文留下的那列寫「(板主 移除 某人 的推文: 理由)」。
+- 板主刪掉的推文留下的那列寫「(板主 移除 某人 的推文: 理由)」（`STR_COMMENT_REMOVED_LINE`）：App 照本文顯示。
 - 引言改成進編輯器之前寫進檔案（`018cacba`，`edit_quote_into` 取代 `do_quote`）：提示字、列號、內容都沒變，只是 `Page.kt`、`Session.kt`、spec「寫信、回信」「回文」、`ReplyPostTest`、`MailWriteTest` 引用的函式名過時。
-- 使用者名單：`ScreenParser` 註解寫的 `draw_pickup`、`showtitle` 是 `userlist_renderer`、`userlist_header`（`34d6e7c8`）；代號欄寬 13～15。spec「水球」與 `Session.inUserList` 寫的找不到人的原因不完整（見 A1）。
 - 伺服器一連上就送 `ESC[?7l` 關掉自動換行（`051bb6f8`、`09226433`）：`Terminal.kt` 忽略「?」開頭的私有模式、`ScreenBuffer` 寫滿 80 欄會折行。pfterm 不會寫超過最後一欄，影響很小。
 - fixture：`login-wrong-password.txt`（示意）的錯誤訊息與列號跟 logind 的 `ERR_PASSWD`（第 21 列「密碼不對或無此帳號。請檢查大小寫及有無輸入錯誤。」）不一樣；
   `login.txt` 與 README 的「或以 guest 參觀」要站方開 `CONFIG_GUEST_URL` 才會出現（`285fd63f`、`7f15edc1`）；`favorites-search-prompt.txt` 的內容只有我的最愛列表，沒有 README 寫的搜尋提示。

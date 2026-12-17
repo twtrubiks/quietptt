@@ -285,8 +285,48 @@ class ActionsTest {
         val ptt = bbs(ARTICLE)
         val session = connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.BOO, "嘘一下") }
-        assertEquals(listOf("X", "2", "嘘一下\r", "y\r"), ptt.received)
+        assertEquals(listOf("X", "2", "嘘一下", "\r", "y\r"), ptt.received)
         assertTrue(session.page is Page.ArticleList)
+    }
+
+    @Test
+    fun aPushThatDoesNotFitIsClearedAndNotSent() = runBlocking {
+        // 「推 someone:」：60－7＝53 個 byte。打 54 個，PTT 丟掉最後一個：清掉（Ctrl-C）、不按 Enter，說這個板最多幾個
+        val ptt = bbs(ARTICLE)
+        val session = connect(ptt)
+        try {
+            withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "a".repeat(54)) }
+            fail("太長了不該送出")
+        } catch (e: PushTooLongException) {
+            assertEquals(53, e.maxBytes)
+        }
+        assertEquals(listOf("X", "1", "a".repeat(54), Keys.ctrl('C')), ptt.received)
+        assertTrue("${session.page}", session.page is Page.ArticleView)
+    }
+
+    @Test
+    fun theLimitComesFromThePromptOfAlignedAndIpBoards() = runBlocking {
+        // 對齊的板：代號補到 12 個字，60－12＝48；再開了 IP 的板少 15：33。中文放不下就丟掉，後面的英數字還放得下照收
+        for ((room, expected) in listOf(48 to 48, 33 to 33)) {
+            val ptt = bbs(ARTICLE, pushPrompt = "推 someone     :", pushRoom = room)
+            val session = connect(ptt)
+            try {
+                withTimeout(TEST_TIMEOUT_MS) {
+                    session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "a".repeat(room - 1) + "中b")
+                }
+                fail("太長了不該送出")
+            } catch (e: PushTooLongException) {
+                assertEquals(expected, e.maxBytes)
+            }
+        }
+    }
+
+    @Test
+    fun aPushThatJustFitsIsSent() = runBlocking {
+        val ptt = bbs(ARTICLE)
+        val session = connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "一".repeat(26) + "a") }
+        assertEquals(listOf("X", "1", "一".repeat(26) + "a", "\r", "y\r"), ptt.received)
     }
 
     @Test
@@ -294,7 +334,7 @@ class ActionsTest {
         val ptt = bbs(ARTICLE, owner = true)
         val session = connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "補充") }
-        assertEquals(listOf("X", "補充\r", "y\r"), ptt.received)
+        assertEquals(listOf("X", "補充", "\r", "y\r"), ptt.received)
     }
 
     @Test
@@ -616,8 +656,23 @@ class ActionsTest {
         deleteForm: Boolean = false,
         file: List<String> = EDITOR_FILE,
         aidGone: Boolean = false,
+        pushPrompt: String = "推 someone:",
+        pushRoom: Int = 53,
     ): FakePtt {
         var at = first
+        // 推文輸入框：「推 代號:」後面打了的字（pttbbs `getdata`：放不下的字丟掉、後面窄的還放得下照收）
+        var pushed = ""
+        fun typed(input: String): String = buildString {
+            var width = pushed.sumOf { if (it.code < 0x80) 1 else 2 }
+            append(pushed)
+            for (c in input) {
+                val w = if (c.code < 0x80) 1 else 2
+                if (width + w <= pushRoom) {
+                    append(c)
+                    width += w
+                }
+            }
+        }
         var editorLines = file.toMutableList()
         var cursor = 1
         // 編輯器的視窗：最上面那列是檔案第幾行（0 起）；Esc-L 的提示開著沒
@@ -664,13 +719,23 @@ class ActionsTest {
                 // 推文
                 at == ARTICLE && input == "X" -> when {
                     !canPush -> PUSH_DENIED
-                    owner -> replaceRow(COMMENT_PROMPT, 23, "→ someone:")
+                    owner -> replaceRow(COMMENT_PROMPT, 23, "→" + pushPrompt.drop(1))
                     else -> PUSH_TYPE_PROMPT
                 }
                 at == PUSH_DENIED && input == "\r" -> ARTICLE
-                at == PUSH_TYPE_PROMPT && input == "2" -> replaceRow(COMMENT_PROMPT, 23, "噓 someone:")
-                at == PUSH_TYPE_PROMPT && input.length == 1 -> COMMENT_PROMPT
-                at.startsWith(ARTICLE_BODY) && at != ARTICLE && input.endsWith("\r") && input != "y\r" -> COMMENT_CONFIRM
+                at == PUSH_TYPE_PROMPT && input == "2" -> replaceRow(COMMENT_PROMPT, 23, "噓" + pushPrompt.drop(1))
+                at == PUSH_TYPE_PROMPT && input.length == 1 -> replaceRow(COMMENT_PROMPT, 23, pushPrompt)
+                // 推文輸入框：打字回顯、Ctrl-C 清掉回到文章、Enter 問確定
+                at.startsWith(ARTICLE_BODY) && at != ARTICLE && at != COMMENT_CONFIRM && input == Keys.ctrl('C') -> {
+                    pushed = ""
+                    ARTICLE
+                }
+                at.startsWith(ARTICLE_BODY) && at != ARTICLE && at != COMMENT_CONFIRM && input == "\r" -> COMMENT_CONFIRM
+                at.startsWith(ARTICLE_BODY) && at != ARTICLE && at != COMMENT_CONFIRM && at != PUSH_TYPE_PROMPT && at != PUSH_DENIED -> {
+                    val line = at.lines()[23].let { it.substring(0, it.indexOf(':') + 1) }
+                    pushed = typed(input)
+                    replaceRow(ARTICLE, 23, line + pushed)
+                }
                 at == COMMENT_CONFIRM && input == "y\r" -> LIST
                 // 搜尋作者 → 結果（游標在第 1 筆）；結果裡 Q 看文章代碼、左鍵退出搜尋；整個列表 # 打代碼跳到那篇（`select_by_aid`）
                 at == LIST && input == "a" -> AUTHOR_PROMPT

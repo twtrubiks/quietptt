@@ -446,12 +446,39 @@ class WaterBallTest {
     }
 
     @Test
-    fun pagingDownStopsAfterTheLimit() = runBlocking {
+    fun aUserWhoMovedBackIsFoundInTheSecondRound() = runBlocking {
+        // 第一輪翻的途中名單換了快照，他移到翻過的頁：翻到繞回第一頁就重搜，從新跳到的那頁往下翻就有他
+        val ptt = misjumping(pagesAway = 1, lastPage = 2, fromSearch = 2)
+        val session = connect(ptt)
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("stranger", "安安") })
+        assertEquals(2, ptt.received.count { it == "s" })
+        assertEquals(
+            listOf(Keys.PAGE_DOWN, Keys.PAGE_DOWN, Keys.PAGE_DOWN, "s", "stranger\r", Keys.PAGE_DOWN, Keys.UP.repeat(2), "w"),
+            ptt.received.drop(4).take(8),
+        )
+    }
+
+    @Test
+    fun someoneNeverOnTheListIsNotFoundAfterTwoRounds() = runBlocking {
+        // 一直翻都沒有：繞回第一頁就重搜、再翻一輪，第二輪也繞回來才算找不到（不限頁數）
+        val ptt = misjumping(pagesAway = null, lastPage = 3)
+        val session = connect(ptt)
+        assertEquals(WaterBallResult.NOT_FOUND, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("stranger", "安安") })
+        assertEquals(2, ptt.received.count { it == "s" })
+        // 跳到的那頁往下 0→1→2→3→繞回，兩輪
+        assertEquals(8, ptt.received.count { it == Keys.PAGE_DOWN })
+        assertEquals(listOf(Keys.LEFT, Keys.LEFT, Keys.ctrl('R')), ptt.received.takeLast(3))
+    }
+
+    @Test
+    fun pagingDownStopsAfterTheTimeLimit() = runBlocking {
+        // 名單很長、一直翻都沒有、也還沒繞回來：翻滿時間就停
         val ptt = misjumping(pagesAway = null)
         val session = connect(ptt)
-        assertEquals(WaterBallResult.NOT_FOUND, withTimeout(TEST_TIMEOUT_MS * 2) { session.throwWaterBall("stranger", "安安") })
-        assertEquals(Session.USER_LIST_SEARCH_PAGES, ptt.received.count { it == Keys.PAGE_DOWN })
-        assertEquals(listOf(Keys.LEFT, Keys.LEFT, Keys.ctrl('R')), ptt.received.takeLast(3))
+        session.userListScanMs = 500
+        assertEquals(WaterBallResult.NOT_FOUND, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("stranger", "安安") })
+        assertEquals(1, ptt.received.count { it == "s" })
+        assertTrue(ptt.received.count { it == Keys.PAGE_DOWN } > 0)
     }
 
     @Test
@@ -649,16 +676,18 @@ class WaterBallTest {
     }
 
     /**
-     * 搜尋 stranger 跳到的頁上沒有他（pttbbs 算錯頁數）、游標在第 6 列；往下第 [pagesAway] 頁才有他（第 4 列；null：一直翻都沒有）。
-     * PgDn 換頁、游標留在同一列（`userlist_cmd_pgdn`）。
+     * 搜尋 stranger 跳到的頁上沒有他（pttbbs 跳到他前面）、游標在第 6 列；往下第 [pagesAway] 頁才有他（第 4 列；null：一直翻都沒有）。
+     * PgDn 換頁、游標留在同一列；翻過第 [lastPage] 頁繞回第一頁（`userlist_cmd_pgdn`，第一列的編號變回 1）。
+     * [fromSearch]：第幾次搜尋之後他才在那頁（之前的快照裡他在跳到的那頁前面）。
      */
-    private fun misjumping(pagesAway: Int?): FakePtt {
+    private fun misjumping(pagesAway: Int?, lastPage: Int = 1000, fromSearch: Int = 1): FakePtt {
         var at = "main"
-        var shown = -1 // -1：剛進名單的那頁；0：搜尋跳到的那頁；之後每按一次 PgDn 加一
+        var shown = -1 // -1：第一頁（剛進名單的那頁）；0：搜尋跳到的那頁；之後每按一次 PgDn 加一
         var cursor = FIRST_ROW
-        fun ids(): List<String> = when (shown) {
-            -1 -> listOf("alpha", "bravo", "charlie", "delta", "echo")
-            pagesAway -> listOf("page${shown}a", "stranger", "page${shown}c", "page${shown}d", "page${shown}e")
+        var searches = 0
+        fun ids(): List<String> = when {
+            shown == -1 -> listOf("alpha", "bravo", "charlie", "delta", "echo")
+            shown == pagesAway && searches >= fromSearch -> listOf("page${shown}a", "stranger", "page${shown}c", "page${shown}d", "page${shown}e")
             else -> List(5) { "page$shown${'a' + it}" }
         }
         fun list() = usersPage(ids(), firstNumber = 100 * (shown + 1) + 1, cursor = cursor)
@@ -668,12 +697,13 @@ class WaterBallTest {
                 at == "talk" && input == "\r" -> "list" to list()
                 at == "list" && input == "s" -> "search" to replaceRow(list(), 1, "請輸入使用者代號: ")
                 at == "search" && input == "stranger\r" -> {
+                    searches++
                     shown = 0
                     cursor = 6
                     "list" to list()
                 }
                 at == "list" && input == Keys.PAGE_DOWN -> {
-                    shown++
+                    shown = if (shown >= lastPage) -1 else shown + 1
                     "list" to list()
                 }
                 at == "list" && input.isNotEmpty() && input.replace(Keys.UP, "").isEmpty() -> {

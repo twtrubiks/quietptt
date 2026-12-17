@@ -75,6 +75,42 @@ class PushTest {
     }
 
     @Test
+    fun aPushHoldsSixtyBytesLessTheIdAndFifteenOnIpBoards() {
+        // pttbbs `bof_bbs_comment_width`（78－3－6－1－6－代號－1）、`getdata` 少收一欄；對齊的板代號補到 12
+        assertEquals(53, pushMaxBytes("someone", aligned = false, showsIp = false))
+        assertEquals(38, pushMaxBytes("someone", aligned = false, showsIp = true))
+        assertEquals(48, pushMaxBytes("someone", aligned = true, showsIp = false))
+        assertEquals(33, pushMaxBytes("someone", aligned = true, showsIp = true))
+        assertEquals(48, pushMaxBytes("abcdefghijkl", aligned = false, showsIp = false))
+        // 不知道自己的代號：照最長的算
+        assertEquals(48, pushMaxBytes("", aligned = false, showsIp = false))
+    }
+
+    @Test
+    fun theRoomComesFromThePromptAndWhatPttKept() {
+        // 「推 代號:」的代號那段（對齊的板補了空白）；收下的比有 IP 的上限還多就是沒有 IP（被丟掉的寬字最多差一欄）
+        assertEquals(53, pushRoom("推 someone:", typedBytes = 53))
+        assertEquals(53, pushRoom("推 someone:", typedBytes = 52))
+        assertEquals(38, pushRoom("推 someone:", typedBytes = 38))
+        assertEquals(38, pushRoom("推 someone:", typedBytes = 37))
+        assertEquals(48, pushRoom("→ someone     :", typedBytes = 47))
+        assertEquals(33, pushRoom("噓 someone     :", typedBytes = 33))
+    }
+
+    @Test
+    fun alignedBoardsAreToldByAPaddedId() {
+        fun text(vararg lines: String) = ArticleText(lines.toList(), lines.size, complete = true)
+        // 真機（MobileComm）：代號補到 12 個字
+        assertTrue(text("推 sivhd       : 一樓帥哥                                          07/18 09:54").pushesAligned)
+        // 真機（Soft_Job）：「:」緊接代號
+        assertFalse(text("推 CaptPlanet: 不用了，謝謝                                        10/21 14:50").pushesAligned)
+        // 代號剛好 12 個字的看不出來（是推文，只是沒補空白）；沒有推文也看不出來
+        assertEquals(1, text("推 abcdefghijkl: 一樓帥哥                                          07/18 09:54").items().size)
+        assertFalse(text("推 abcdefghijkl: 一樓帥哥                                          07/18 09:54").pushesAligned)
+        assertFalse(text("本文 sivhd       : 不是推文").pushesAligned)
+    }
+
+    @Test
     fun aCutLineCanEndAFewColumnsShortOfFull() {
         // 真機：被切開的那列常常差 3 欄才滿（對齊與沒對齊的板都是），三列也接成一則
         assertEquals(

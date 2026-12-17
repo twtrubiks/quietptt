@@ -60,7 +60,7 @@ object ScreenParser {
             title.startsWith("【私人信件區】") -> Page.MailMenu(screen, noMail = bottom.contains("您沒有來信"))
             // 主選單 t Enter（pttbbs `talklist`，選單的標題是「Talk 【 休閒聊天區 】」裡【】的字；照原始碼寫的）
             title.startsWith("【休閒聊天區】") -> Page.TalkMenu(screen)
-            // 使用者名單（pttbbs `draw_pickup` 的 `showtitle`：列全部是「休閒聊天」、只列好友是「好友列表」；照原始碼與 BePTT 寫的）。
+            // 使用者名單（pttbbs `talk.c` `userlist_header` 的 `redraw_title`：列全部是「休閒聊天」、只列好友是「好友列表」；照原始碼與 BePTT 寫的）。
             // 「【休閒聊天區】」是上面的選單，多一個「區」
             title.startsWith("【休閒聊天】") -> Page.UserList(screen)
             title.startsWith("【好友列表】") -> Page.UserList(screen, friendsOnly = true)
@@ -131,7 +131,7 @@ object ScreenParser {
 
     /**
      * 使用者名單（[Page.UserList]）上 [id] 在第幾列；畫面上沒有那個人回 null。
-     * pttbbs `draw_pickup` 一列是「序號、呼叫器記號（`pagerchar`「* -Wf」）、隱身記號、代號（13 格）、暱稱…」：
+     * pttbbs `userlist_renderer` 一列是「游標、序號、呼叫器記號（`pagerchar`「* **f」）、隱身記號、代號（13～15 格）、暱稱…」：
      * 找代號（前後不是英數字，不分大小寫；只看前 [USER_LIST_ID_COLS] 欄，暱稱裡寫了代號的不算）在第 3 列到倒數第 2 列的哪一列。
      * **照原始碼與 BePTT 寫的，沒有真機畫面**。
      */
@@ -148,6 +148,12 @@ object ScreenParser {
      * 後面的閒置時間每次重畫都會變，不比。
      */
     fun userListHeads(screen: Screen): List<String> = (USER_LIST_FIRST_ROW until screen.rows - 1).map { screen.text(it, 0, USER_LIST_ID_COLS) }
+
+    /**
+     * 使用者名單這一頁第一列的編號（pttbbs `userlist_renderer` 的 `num`：游標一格之後靠右的 7～8 格）；讀不出來是 null。
+     * PgDn 翻過最後一頁會繞回第一頁（`userlist_cmd_pgdn`），這個編號就變小。
+     */
+    fun userListFirstNumber(screen: Screen): Int? = screen.text(USER_LIST_FIRST_ROW, 0, 9).filter(Char::isDigit).toIntOrNull()
 
     /** 使用者名單的游標在第幾列：那列最前面是「>」或「●」（pttbbs `cursor_show`）；找不到回 null。 */
     fun userListCursor(screen: Screen): Int? =
@@ -683,7 +689,7 @@ object ScreenParser {
     /** 水球那一列：「★代號 內容」（內容可以是空的）。 */
     private val WATER_BALL = Regex("""★(\S+)(?: (.*))?""")
 
-    /** 使用者名單第 0 列標題、第 1 列人數、第 2 列欄名，第 3 列起一列一個人（pttbbs `draw_pickup`）。 */
+    /** 使用者名單第 0 列標題、第 1 列人數、第 2 列欄名，第 3 列起一列一個人（pttbbs `userlist_header`、`userlist_renderer`）。 */
     private const val USER_LIST_FIRST_ROW = 3
 
     /** 使用者名單一列的序號、記號、代號在前面這幾欄裡（序號 7 格、空一格、記號 2 格、代號 13 格），後面是暱稱。 */

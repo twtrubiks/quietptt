@@ -85,7 +85,10 @@ import com.twtrubiks.quietptt.core.ptt.ArticleSearch
 import com.twtrubiks.quietptt.core.ptt.ArticleSummary
 import com.twtrubiks.quietptt.core.ptt.ArticleText
 import com.twtrubiks.quietptt.core.ptt.Push
+import com.twtrubiks.quietptt.core.ptt.PushTooLongException
 import com.twtrubiks.quietptt.core.ptt.PushType
+import com.twtrubiks.quietptt.core.ptt.pushMaxBytes
+import com.twtrubiks.quietptt.core.ptt.pushesAligned
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.articleUrl
 import com.twtrubiks.quietptt.core.ptt.findUrls
@@ -172,6 +175,8 @@ fun ArticleScreen(
     var pushText by rememberSaveable(board, article) { mutableStateOf("") }
     // 推文的輸入列平常收著（BePTT 是按了「推文」才跳出來），按最下面的「推文」才展開；返回鍵先收起來
     var pushOpen by rememberSaveable(board, article) { mutableStateOf(false) }
+    // PTT 說太長時告訴我們的這個板的上限（[PushTooLongException]）；沒說過照代號與推文的樣子估（[pushMaxBytes]）
+    var pushRoom by rememberSaveable(board, article) { mutableStateOf<Int?>(null) }
     val pushing = remember(session, key) { Action() }
     val editing = remember(session, key) { Action() }
     val deleting = remember(session, key) { Action() }
@@ -313,13 +318,30 @@ fun ArticleScreen(
         }
     }
 
-    /** 送出推文：推完 PTT 回到列表，重讀文章、捲到最下面看新推文。 */
+    /**
+     * 這篇推文最多幾個 byte：PTT 說過就照它；不然照自己的代號、這篇的推文有沒有對齊、有沒有 IP 估（[pushMaxBytes]）。
+     * 還沒有推文的板看不出對齊與 IP，估多了 PTT 會說（`Session.push` 打完字會對）。文章變了才重算，打字時不重新切整篇。
+     */
+    val pushLimit = remember(text, pushRoom, account) {
+        pushRoom ?: pushMaxBytes(
+            account,
+            aligned = text?.pushesAligned == true,
+            showsIp = text?.items()?.any { it is ArticleItem.Comment && it.push.ip != null } == true,
+        )
+    }
+
+    /** 送出推文：推完 PTT 回到列表，重讀文章、捲到最下面看新推文。太長的話 PTT 說的上限記下來，輸入框照它提示。 */
     fun sendPush() {
-        val problem = pushProblem(pushText, showsIp = text?.items()?.any { it is ArticleItem.Comment && it.push.ip != null } == true)
+        val problem = pushProblem(pushText, pushLimit)
         if (problem != null || pushing.active) return
         val content = pushText.trim()
         pushing.launch(context.container) {
-            session.push(board, article, pushType, content, search)
+            try {
+                session.push(board, article, pushType, content, search)
+            } catch (e: PushTooLongException) {
+                pushRoom = e.maxBytes
+                throw e
+            }
             pushText = ""
             pushOpen = false
             reload(toEnd = true)
@@ -581,7 +603,7 @@ fun ArticleScreen(
                     onType = { pushType = it },
                     text = pushText,
                     onText = { pushText = it.replace("\n", " ") },
-                    problem = pushProblem(pushText, showsIp = rows.any { (it.item as? ArticleItem.Comment)?.push?.ip != null }),
+                    problem = pushProblem(pushText, pushLimit),
                     sending = pushing.active,
                     onSend = ::sendPush,
                     onClose = { pushOpen = false },
@@ -847,20 +869,13 @@ fun TitleDialog(
     )
 }
 
-/**
- * 推文不能送的原因；可以就是 null。pttbbs `comment` 一行的長度：78 扣掉標示 3、日期 6、空白 1、時間 6、代號（對齊的板補到 12），
- * 開了顯示 IP 的板（[showsIp]）再扣 15：也就是最多 [PUSH_BYTES]（或 [PUSH_BYTES_WITH_IP]）個 byte，中文算 2。超過的 PTT 直接不收。
- */
-fun pushProblem(text: String, showsIp: Boolean): String? {
+/** 推文不能送的原因；可以就是 null。最多 [maxBytes] 個 byte（中文算 2，`pushMaxBytes`）：超過的 PTT 把放不下的字丟掉。 */
+fun pushProblem(text: String, maxBytes: Int): String? {
     val t = text.trim()
     if (t.isEmpty()) return "請輸入內容"
-    val max = if (showsIp) PUSH_BYTES_WITH_IP else PUSH_BYTES
     val bytes = Big5Uao.encode(t).size
-    return if (bytes > max) "太長了（最多 $max 個字元，中文算 2 個；現在 $bytes 個）" else null
+    return if (bytes > maxBytes) "太長了（最多 $maxBytes 個字元，中文算 2 個；現在 $bytes 個）" else null
 }
-
-const val PUSH_BYTES = 50
-const val PUSH_BYTES_WITH_IP = 35
 
 /**
  * 標題卡（BePTT 的 `artical_content_info_new`）：標題一行，底下作者、看板、時間。

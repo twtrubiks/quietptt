@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import kotlin.math.abs
+import kotlin.time.TimeSource
 
 /** 登入的結果。 */
 sealed interface LoginResult {
@@ -53,6 +54,10 @@ open class UnexpectedScreenException(message: String, val screen: Screen) : Exce
  * **不是卡住**。App 只顯示原因，不給「重新連線」「放棄編輯」（那是給走不到用的）；重試、重新連線都不會變。
  */
 class RefusedException(message: String, screen: Screen) : UnexpectedScreenException(message, screen)
+
+/** 推文太長：PTT 的輸入框只收得下 [maxBytes] 個 byte（中文算 2，[pushRoom]），App 清掉沒送（[Session.push]）。 */
+class PushTooLongException(val maxBytes: Int, screen: Screen) :
+    UnexpectedScreenException("太長了，這個板的推文最多 $maxBytes 個字元（中文算 2 個），沒有送出", screen)
 
 /**
  * 發文已經答了「s」存檔之後才出錯（認不出後面的畫面、連線斷了…）：文章**可能已經發出去了**。
@@ -108,6 +113,9 @@ class Session(
      * 停下來等跟不等，PTT 送來的畫面一模一樣，所以 [send] 下一次送鍵先只送第一個鍵試試（[sendPastWaterBall]）。
      */
     @Volatile private var waterBallWaiting = false
+
+    /** 使用者名單往下翻著找人最多翻多久（[pageDownTo]）；測試調短。 */
+    internal var userListScanMs = USER_LIST_SCAN_MS
 
     /** 正在用 Ctrl-R 回水球（[replyWithCtrlR]）。 */
     @Volatile private var replaying = false
@@ -1306,9 +1314,10 @@ class Session(
     /**
      * 推文（pttbbs `comment`）：在 [board] 的 [article] 裡按 `X`，
      * 「您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解」答 [type] 的號碼（作者本人、或 90 秒內推過的 PTT 不問，直接用 →），
-     * 等「推 代號:」打 [text] Enter，「確定[y/N]:」答 y。推完 PTT 回到文章或列表；要看到新推文請再 [reloadArticle]。
+     * 等「推 代號:」打 [text]，「確定[y/N]:」答 y。推完 PTT 回到文章或列表；要看到新推文請再 [reloadArticle]。
      * 不給推（「未達看板發文限制」「本板禁止快速連續推文，請再等 N 秒」…）的訊息按掉、原因丟出來。
-     * [text] 太長 PTT 只收前面一段（`maxlength`：78 扣掉標示、日期、時間、代號，有 IP 的板再扣 15），呼叫的人先算好。
+     * [text] 太長 PTT 把放不下的字丟掉、不說（`getdata` 的長度，[pushMaxBytes]）：打完字先看輸入框收下的跟 [text] 一不一樣，
+     * 不一樣就 Ctrl-C 清掉、不推，丟 [PushTooLongException]（照 PTT 問的「推 代號:」算出這個板的上限，[pushRoom]）。
      */
     suspend fun push(board: String, article: ArticleRef, type: PushType, text: String, search: ArticleSearch? = null): Unit = navigate {
         val view = goToArticle(board, article, search)
@@ -1318,7 +1327,17 @@ class Session(
             page = press((type.ordinal + 1).toString(), page) { it is Page.CommentPrompt || it is Page.PressAnyKey }
             if (page is Page.PressAnyKey) failWith(page, "PTT 不讓推文")
         }
-        page = press(clean(text).trim() + Keys.ENTER, page) { it is Page.ConfirmPrompt || it is Page.PressAnyKey }
+        // 照 PTT 會畫回來的字比：編不成 Big5-UAO 的字送出去就換了
+        val content = Big5Uao.decode(Big5Uao.encode(clean(text).trim()))
+        require(content.isNotEmpty()) { "推文沒有內容" }
+        val prompt = page.screen.lines.last().trimEnd()
+        val typed = press(content, page) { typedPush(it.screen, prompt).isNotEmpty() }
+        val got = typedPush(typed.screen, prompt)
+        if (got != content) {
+            press(Keys.ctrl('C'), typed) { it is Page.ArticleView || it is Page.ArticleList }
+            throw PushTooLongException(pushRoom(prompt, Big5Uao.encode(got).size), typed.screen)
+        }
+        page = press(Keys.ENTER, typed) { it is Page.ConfirmPrompt || it is Page.PressAnyKey }
         if (page is Page.PressAnyKey) failWith(page, "PTT 不讓推文")
         page = press("y" + Keys.ENTER, page) { it !is Page.ConfirmPrompt }
         if (page is Page.PressAnyKey) failWith(page, "推文沒有送出")
@@ -1326,6 +1345,10 @@ class Session(
             throw UnexpectedScreenException("推文之後停在認不出來的畫面", page.screen)
         }
     }
+
+    /** 推文輸入框（最下面一列「推 代號:」[prompt] 後面）裡打了的字；最下面一列不是這個輸入框是空的。 */
+    private fun typedPush(screen: Screen, prompt: String): String =
+        screen.lines.last().takeIf { it.startsWith(prompt) }?.substring(prompt.length)?.trim().orEmpty()
 
     /**
      * 刪掉自己的文章（pttbbs `del_post`）：列表上游標移到序號 [index] 的那篇按 `d`，
@@ -2243,16 +2266,44 @@ class Session(
     private fun isPagerQuestion(screen: Screen): Boolean = screen.lines.last().contains("呼叫器目前設定為關閉")
 
     /**
-     * 從 [from] 按 PgDn 一頁一頁往下找 [id]，最多 [USER_LIST_SEARCH_PAGES] 頁：翻到有他的那頁就回那頁，翻完還沒有回最後翻到的那頁。
-     * 最後一頁再按 PgDn 會回到第一頁（pttbbs `userlist_cmd_pgdn`），靠頁數上限停下來。
+     * 從 [from]（按 `s` 跳到的那頁，[searchUserList]）按 PgDn 一頁一頁往下找 [id]：翻到有他的那頁就回那頁，找不到回最後翻到的那頁。
+     * 跳到的那頁只會在他前面，差幾頁看排在他前面、名單上不畫的人有多少（見 [inUserList]），所以不限頁數，翻到下面兩種情況才停：
+     * - 翻過最後一頁，PTT 繞回第一頁（第一列的編號變小，pttbbs `userlist_cmd_pgdn`）：名單每 10 秒換一份快照
+     *   （`USERLIST_SNAPSHOT_EXPIRE_SECS`），翻的途中他可能往前移到翻過的頁，所以重搜一次、從新跳到的那頁再翻，最多 [USER_LIST_SCAN_ROUNDS] 輪
+     * - 翻了 [userListScanMs] 還沒找到
      */
     private suspend fun pageDownTo(from: Page.UserList, id: String): Page.UserList {
+        val started = TimeSource.Monotonic.markNow()
         var page = from
-        repeat(USER_LIST_SEARCH_PAGES) {
-            page = pressOrNothing(Keys.PAGE_DOWN, page) { it is Page.UserList } as? Page.UserList ?: return page
-            if (ScreenParser.userRow(page.screen, id) != null) return page
+        var round = 1
+        while (ScreenParser.userRow(page.screen, id) == null) {
+            if (started.elapsedNow().inWholeMilliseconds >= userListScanMs) return page
+            val first = ScreenParser.userListFirstNumber(page.screen)
+            val next = pressOrNothing(Keys.PAGE_DOWN, page) { it is Page.UserList } as? Page.UserList ?: return page
+            val wrapped = first != null && (ScreenParser.userListFirstNumber(next.screen) ?: Int.MAX_VALUE) <= first
+            page = when {
+                !wrapped || ScreenParser.userRow(next.screen, id) != null -> next
+                ++round > USER_LIST_SCAN_ROUNDS -> return next
+                else -> searchUserList(next, id).takeIf { it.second }?.first ?: return next
+            }
         }
         return page
+    }
+
+    /**
+     * 使用者名單 [list] 上按 `s`（「請輸入使用者代號:」）打 [id] Enter（pttbbs `userlist_search_online_user`）：回搜尋之後的名單，
+     * 與 PTT 有沒有跳（[ScreenParser.userListHeads] 跟按 `s` 之前不一樣：換了頁或游標動了）。
+     * 沒有這個人時輸入框可能不收、一直停在那裡（等一下還在就 Ctrl-C 取消），或跳一個任意鍵的訊息（按掉）。
+     */
+    private suspend fun searchUserList(list: Page.UserList, id: String): Pair<Page.UserList, Boolean> {
+        val before = ScreenParser.userListHeads(list.screen)
+        val prompt = press("s", list) { isUserIdPrompt(it.screen) }
+        send(clean(id) + Keys.ENTER)
+        var after = withTimeoutOrNull(SHORT_TIMEOUT_MS) { awaitPage(after = prompt.screen) { !isUserIdPrompt(it.screen) } }
+            ?: press(Keys.ctrl('C'), awaitQuiet()) { !isUserIdPrompt(it.screen) }
+        if (after is Page.PressAnyKey) after = press(Keys.ENTER, after) { it !is Page.PressAnyKey }
+        val found = after as? Page.UserList ?: throw UnexpectedScreenException("搜尋之後沒有回到使用者名單", after.screen)
+        return found to (ScreenParser.userListHeads(found.screen) != before)
     }
 
     /** 使用者名單上把游標用上下鍵移到 [id] 在的第 [target] 列；游標認不出來就用終端的游標那一列。 */
@@ -2268,9 +2319,11 @@ class Session(
      * 畫面上沒有 [id]：列全部的名單按 `s`（「請輸入使用者代號:」）打代號 Enter 跳過去，輸入框沒有收（還停在那裡）就 Ctrl-C 取消；
      * 只列好友的名單不能搜尋，先按 `f` 換成列全部。做完（或 [block] 失敗）把問到一半的取消掉、換過的「只列好友」換回來、左鍵退回主選單。
      *
-     * 搜尋跳到的那一頁不一定有他（pttbbs `userlist_search_online_user` 算第幾頁時不數隱身的人、好友、與我為友的人，
-     * `pickup` 畫那一頁時又把他們算進位置），只會跳得比他前面、不會跳過頭。所以搜尋有跳（[ScreenParser.userListHeads] 跟按 `s` 之前不一樣）、
-     * 畫面上還沒有他，就按 PgDn 往下翻著找（[pageDownTo]）。沒跳（PTT 不認這個代號：不在站上、隱身、把你設成壞人）就不翻。
+     * 搜尋（[searchUserList]）跳到的那一頁不一定有他：pttbbs `userlist_search_online_user` 算第幾頁時只數排在他前面、名單上會畫出來的人，
+     * `pickup` 畫一頁時卻從快照裡的原始位置算起，沒畫出來的人（隱身、紫隱、把你設成壞人的、自己、畫在最上面朋友區與板友區的人）也佔位置，
+     * 所以只會跳到他前面、不會跳過頭。名單的一般區照連線在 utmp 的位置排（不是照代號），差幾頁看他前面有多少隱身的人，可以差很多頁。
+     * 搜尋有跳、畫面上還沒有他，就按 PgDn 往下翻著找（[pageDownTo]）。沒跳是 PTT 不認這個代號：補完只列得出名單上看得到的人
+     * （`complete_online_user`：不在站上、隱身、把你設成壞人），或他剛上站、名單的快照還沒有他，不翻。
      */
     private suspend fun <T> inUserList(id: String, block: suspend (Page.UserList?) -> T): T {
         val main = goToMainMenu()
@@ -2283,15 +2336,8 @@ class Session(
                 switched = true
             }
             if (ScreenParser.userRow(list.screen, id) == null) {
-                val before = ScreenParser.userListHeads(list.screen)
-                val prompt = press("s", list) { isUserIdPrompt(it.screen) }
-                send(clean(id) + Keys.ENTER)
-                // 沒有這個人：輸入框可能不收、一直停在那裡（等一下還在就 Ctrl-C 取消），或跳一個任意鍵的訊息
-                var after = withTimeoutOrNull(SHORT_TIMEOUT_MS) { awaitPage(after = prompt.screen) { !isUserIdPrompt(it.screen) } }
-                    ?: press(Keys.ctrl('C'), awaitQuiet()) { !isUserIdPrompt(it.screen) }
-                if (after is Page.PressAnyKey) after = press(Keys.ENTER, after) { it !is Page.PressAnyKey }
-                list = after as? Page.UserList ?: throw UnexpectedScreenException("搜尋之後沒有回到使用者名單", after.screen)
-                if (ScreenParser.userRow(list.screen, id) == null && ScreenParser.userListHeads(list.screen) != before) list = pageDownTo(list, id)
+                val (found, jumped) = searchUserList(list, id)
+                list = if (jumped) pageDownTo(found, id) else found
             }
             return block(list.takeIf { ScreenParser.userRow(it.screen, id) != null })
         } finally {
@@ -2484,10 +2530,13 @@ class Session(
         private const val USER_LIST_ITEM = "線上使用者"
 
         /**
-         * 使用者名單搜尋之後最多往下翻幾頁找人（[pageDownTo]）。一頁 20 人，跳到的頁跟他差「排在他前面的隱身的人、好友、與我為友的人」那麼多個位置，
-         * 50 頁可以差到 1000 個；每翻一頁一來一回，大約 0.1～0.3 秒。
+         * 使用者名單搜尋之後往下翻著找人最多翻多久（[pageDownTo]）。一頁 20 人，每翻一頁一來一回大約 0.1～0.3 秒：
+         * 一分鐘翻得過兩三百頁，也就是排在他前面、名單上不畫的人有幾千個也找得到。
          */
-        const val USER_LIST_SEARCH_PAGES = 50
+        const val USER_LIST_SCAN_MS = 60_000L
+
+        /** 使用者名單翻到繞回第一頁之後重搜、再翻一輪，最多幾輪（[pageDownTo]）。 */
+        const val USER_LIST_SCAN_ROUNDS = 2
 
         /** 使用者代號：2～12 個英數字、英文字母開頭（pttbbs `is_validuserid`）。水球的「★」後面不是這個樣子的（「暱稱小天使」）不是代號。 */
         private val BARE_USER_ID = Regex("""[A-Za-z][A-Za-z0-9]{1,11}""")
