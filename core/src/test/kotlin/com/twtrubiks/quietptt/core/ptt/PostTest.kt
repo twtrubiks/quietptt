@@ -4,14 +4,8 @@ import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.terminal.Screen
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,18 +18,11 @@ import org.junit.Test
  * 畫面照 pttbbs `do_general`／`edit.c` 原始碼排的（真機畫面在 `RealActionScreensTest`）；真機不一樣時以真機為準改 fixture 與 `ScreenParser`。
  */
 class PostTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
+        connections.close()
     }
 
     @Test
@@ -64,7 +51,7 @@ class PostTest {
     @Test
     fun postOptionsOpensTheFormThenCancelsIt() = runBlocking {
         val ptt = gossiping()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val options = withTimeout(TEST_TIMEOUT_MS) { session.postOptions("Gossiping") }
         assertEquals(listOf("問卦", "新聞", "爆卦", "公告", "協尋"), options.categories)
         // Ctrl-P、種類不選、標題空白（pttbbs：標題空的就取消）
@@ -74,7 +61,7 @@ class PostTest {
     @Test
     fun postTypesCategoryTitleBodyThenSaves() = runBlocking {
         val ptt = gossiping()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) {
             session.post("Gossiping", NewPost(category = 0, title = "有沒有安靜的八卦", body = "安安\n\n大家好", signature = '2'))
         }
@@ -89,7 +76,7 @@ class PostTest {
     fun postClearsTheBoardTemplateBeforeTyping() = runBlocking {
         // 板主設了發文範本：編輯器一開就有字，先 Ctrl-Y 刪光才打內文
         val ptt = gossiping(template = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.post("Gossiping", NewPost(category = 0, title = "有範本", body = "安安")) }
         assertEquals(
             listOf(Keys.ctrl('P'), "1\r", "有範本\r", Keys.ctrl('Y').repeat(23), "安安", Keys.ctrl('X'), "s\r", "0\r", "\r"),
@@ -100,7 +87,7 @@ class PostTest {
     @Test
     fun postAddsTheFooterAfterABlankLine() = runBlocking {
         val ptt = gossiping()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.post("Gossiping", NewPost(category = null, title = "有尾巴", body = "安安\n", footer = "-----\nSent from QuietPTT"))
         }
@@ -111,7 +98,7 @@ class PostTest {
     fun aProblemAfterSavingSaysThePostMayBeOut() = runBlocking {
         // 答了 s 之後停在認不出來的畫面：文章可能已經發出去了，不能當成一般的失敗讓人重試（會發兩篇）
         val ptt = gossiping(strangeAfterSave = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.post("Gossiping", NewPost(category = null, title = "怪怪的", body = "")) }
             fail("認不出存檔之後的畫面不該成功")
@@ -124,7 +111,7 @@ class PostTest {
     fun aPostTheContentCheckRefusesIsNotOut() = runBlocking {
         // 存檔被內容檢查擋下、回到編輯器：沒有存，放棄（Ctrl-X、a）回到列表，說 PTT 的原因；不說成「可能已經發出去」
         val ptt = gossiping(refused = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.post("Gossiping", NewPost(category = null, title = "不給過", body = "")) } }
             .exceptionOrNull()
         assertTrue("$e", e is NotSavedException && e.message!!.contains("內容含有本站禁止的字詞。"))
@@ -135,7 +122,7 @@ class PostTest {
     @Test
     fun noCategoryIsJustEnter() = runBlocking {
         val ptt = gossiping()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.post("Gossiping", NewPost(category = null, title = "沒分類", body = "")) }
         assertEquals(listOf(Keys.ctrl('P'), "\r", "沒分類\r", Keys.ctrl('X'), "s\r", "0\r", "\r"), ptt.received)
     }
@@ -143,7 +130,7 @@ class PostTest {
     @Test
     fun notAllowedToPostSaysWhy() = runBlocking {
         val ptt = gossiping(canPost = false)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.postOptions("Gossiping") }
             fail("不能發文該丟例外")
@@ -172,14 +159,6 @@ class PostTest {
         assertEquals(null, imageUrl("https://imgur.com/gallery/AbCdEfG"))
         assertEquals(null, imageUrl("https://www.ptt.cc/bbs/Gossiping/M.1.A.1.html"))
         assertEquals(null, imageUrl("https://example.com/page.html"))
-    }
-
-    private suspend fun connect(ptt: FakePtt): Session {
-        fakes += ptt.start()
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
     }
 
     /** 停在 Gossiping 列表的假 PTT：Ctrl-P 進表單、Enter 兩次取消；打了標題進編輯器，Ctrl-X 存檔、問簽名檔、回列表。 */

@@ -3,16 +3,10 @@ package com.twtrubiks.quietptt.core.ptt
 import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,26 +20,11 @@ import org.junit.Test
  * 沒錄畫面，位置照記憶放在更下面。每次回應都慢 [LAG_MS]（比 [Session.QUIET_MS] 久，像手機網路），確定 Session 不會拿按鍵之前的畫面當答案。
  */
 class SessionTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
-    }
-
-    private suspend fun connect(ptt: FakePtt): Session {
-        fakes += ptt.start()
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
+        connections.close()
     }
 
     /**
@@ -124,7 +103,7 @@ class SessionTest {
     @Test
     fun logsInThroughThePromptsStackedOnTheSameScreen() = runBlocking {
         val ptt = loginServer()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
         assertEquals(listOf("someone\r", "$PASSWORD\r", "\r"), ptt.received)
         assertTrue(session.page is Page.MainMenu)
@@ -133,7 +112,7 @@ class SessionTest {
     @Test
     fun kicksTheOtherConnectionOnlyOnce() = runBlocking {
         val ptt = loginServer(duplicateLogin = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
         // 答完到往下走之間，畫面一直是這個提示（多了回顯的 y）：不能再答一次
         assertEquals(listOf("someone\r", "$PASSWORD\r", "y\r", "\r"), ptt.received)
@@ -143,7 +122,7 @@ class SessionTest {
     fun keepsTheOtherConnectionsWhenAskedTo() = runBlocking {
         // 設定關掉「重複登入時刪除其他連線」：答 n（一樣只答一次），其他連線不到 3 條就照常登入
         val ptt = loginServer(duplicateLogin = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD, kickOthers = false))
         assertEquals(listOf("someone\r", "$PASSWORD\r", "n\r", "\r"), ptt.received)
     }
@@ -152,7 +131,7 @@ class SessionTest {
     fun keepingThreeOtherConnectionsIsTooManyLogins() = runBlocking {
         // 答 n 之後 PTT 直接斷線：不是一般的「連線被關掉」，是其他連線已經有 3 條
         val ptt = loginServer(duplicateLogin = true, tooManyLogins = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val result = session.login("someone", PASSWORD, kickOthers = false)
         assertTrue("$result", result is LoginResult.TooManyLogins)
         assertEquals(listOf("someone\r", "$PASSWORD\r", "n\r"), ptt.received)
@@ -162,7 +141,7 @@ class SessionTest {
     @Test
     fun wrongPasswordIsBadCredentials() = runBlocking {
         val ptt = loginServer()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val result = session.login("someone", "wrong")
         assertTrue("$result", result is LoginResult.BadCredentials && result.message.startsWith("密碼不對或無此帳號"))
         assertEquals(listOf("someone\r", "wrong\r"), ptt.received)
@@ -179,7 +158,7 @@ class SessionTest {
             Thread.sleep(200)
             show(WELCOME)
         })
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
         assertEquals(listOf("someone\r", "$PASSWORD\r", "\r"), ptt.received)
     }
@@ -188,7 +167,7 @@ class SessionTest {
     fun anAccountWithTwoFactorSaysSo() = runBlocking {
         // 帳密對、開了兩階段驗證：logind 在第 21 列問驗證碼。App 不支援，說清楚，不說成密碼錯
         val ptt = loginServer(afterPassword = { show(replaceRow(accountTyped("someone"), 21, "請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):")) })
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val result = session.login("someone", PASSWORD)
         assertTrue("$result", result is LoginResult.Failed && result.message == Session.TWO_FACTOR)
     }
@@ -221,7 +200,7 @@ class SessionTest {
         val quota = replaceRow(MAIN_MENU, 23, " ◆ 您保存信件數目 120 超出上限 100, 請整理" + " ".repeat(20) + "[按任意鍵繼續]")
         val mailList = Fixtures.text("mail-list")
         val ptt = loginThen(quota, mapOf((quota to "\r") to mailList, (mailList to Keys.LEFT) to MAIN_MENU))
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
         assertEquals(listOf("someone\r", "$PASSWORD\r", "\r", Keys.LEFT), ptt.received)
     }
@@ -234,7 +213,7 @@ class SessionTest {
             replaceRow(MAIN_MENU, 23, " ◆ 使用者條款已經更新, 請重新檢視." + " ".repeat(30) + "[按任意鍵繼續]") to Session.LOGIN_NEEDS_AGREEMENT,
         )) {
             val ptt = loginThen(screen, emptyMap())
-            val session = connect(ptt)
+            val session = connections.connect(ptt)
             val result = session.login("someone", PASSWORD)
             assertTrue("$result", result is LoginResult.Failed && result.message == message)
             assertEquals(listOf("someone\r", "$PASSWORD\r"), ptt.received)
@@ -245,7 +224,7 @@ class SessionTest {
     fun anUnfinishedPostFromLastTimeIsThrownAway() = runBlocking {
         // 上次在編輯器裡斷線：答 q 丟掉那篇，照常登入。預覽裡有「請按任意鍵繼續」也不能當成任意鍵按 Enter（那是預設的 S）
         val ptt = loginServer(unfinishedPost = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
         assertEquals(listOf("someone\r", "$PASSWORD\r", "q\r", "\r"), ptt.received)
         assertTrue(session.page is Page.MainMenu)
@@ -259,7 +238,7 @@ class SessionTest {
             Thread.sleep(800)
             show(WELCOME)
         })
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
         assertEquals(listOf("someone\r", "$PASSWORD\r", "\r"), ptt.received)
     }
@@ -268,7 +247,7 @@ class SessionTest {
     fun nudgesAnUnknownScreenThatStaysPut() = runBlocking {
         // 認不出來的公告停著不動：等一下之後按一次 Enter 往下走
         val ptt = loginServer(afterPassword = { show(SYNCING) })
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(LoginResult.Success, session.login("someone", PASSWORD))
         assertEquals(listOf("someone\r", "$PASSWORD\r", "\r"), ptt.received)
     }
@@ -280,7 +259,7 @@ class SessionTest {
             Thread.sleep(LAG_MS)
             hangUp()
         })
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val started = System.currentTimeMillis()
         val result = session.login("someone", PASSWORD)
         assertTrue("$result", result is LoginResult.Failed && result.screen.contains("系統過載"))
@@ -293,7 +272,7 @@ class SessionTest {
     @Test
     fun noPasswordPromptIsAFailureNotAnException() = runBlocking {
         val ptt = FakePtt(LOGIN) // 送什麼都不回
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val result = session.login("someone", PASSWORD, timeoutMs = 1_500)
         assertTrue("$result", result is LoginResult.Failed)
     }
@@ -395,7 +374,7 @@ class SessionTest {
     @Test
     fun favoritesFromTheMainMenu() = runBlocking {
         val ptt = bbs(MAIN_MENU)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
         assertEquals(4, page.boards.size)
         assertEquals(listOf("f\r"), ptt.received)
@@ -404,7 +383,7 @@ class SessionTest {
     @Test
     fun alreadyOnTheRightPageSendsNothing() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
         assertEquals(emptyList<String>(), ptt.received)
     }
@@ -412,7 +391,7 @@ class SessionTest {
     @Test
     fun aBoardOnThisPageOfFavoritesIsEnteredInOneWrite() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showBoard("MobileComm") }
         assertEquals("MobileComm", page.board)
         // 一次送出：s、板名 Enter（游標移過去）、Enter（進板）、End（按掉進板畫面）、End（到最後面）、Ctrl-L（整頁重畫）
@@ -423,7 +402,7 @@ class SessionTest {
     fun aBoardNotOnThisPageGoesThroughTheMainMenu() = runBlocking {
         // 這頁看不到的板：列表的 s 不在列表裡會直接進板（多的 Enter 會開文章），所以左鍵退回主選單、用主選單的 s
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showBoard("Test") }
         assertEquals("Test", page.board)
         assertEquals(listOf(LEFTS + "sTest\r" + END_END + Keys.CTRL_L), ptt.received)
@@ -432,7 +411,7 @@ class SessionTest {
     @Test
     fun fromTheMainMenuSelectsTheBoardDirectly() = runBlocking {
         val ptt = bbs(MAIN_MENU)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showBoard("MobileComm") }
         assertEquals("MobileComm", page.board)
         assertEquals(listOf("sMobileComm\r" + END_END + Keys.CTRL_L), ptt.received)
@@ -441,7 +420,7 @@ class SessionTest {
     @Test
     fun fromAnotherBoardSearchSwitchesDirectly() = runBlocking {
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showBoard("Stock") }
         assertEquals("Stock", page.board)
         assertEquals(listOf("sStock\r" + END_END + Keys.CTRL_L), ptt.received)
@@ -452,7 +431,7 @@ class SessionTest {
         // PTT 進不去的板什麼都不說、留在原地：送過一次又回到主選單（或原來的看板）就說進不了，不再送
         for (first in listOf(MAIN_MENU, ARTICLE_LIST)) {
             val ptt = bbs(first)
-            val session = connect(ptt)
+            val session = connections.connect(ptt)
             val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.showBoard("NoSuchBoard") } }.exceptionOrNull()
             assertTrue("$e", e is RefusedException && e.message!!.startsWith("進不了 NoSuchBoard"))
             assertEquals(listOf("sNoSuchBoard\r" + END_END + Keys.CTRL_L), ptt.received)
@@ -462,7 +441,7 @@ class SessionTest {
     @Test
     fun openArticleJumpsToItsIndex() = runBlocking {
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Numbered(153897)) }
         assertEquals(1, page.progress.page)
         assertEquals(listOf("153897\r\r" + Keys.CTRL_L), ptt.received)
@@ -472,7 +451,7 @@ class SessionTest {
     fun openTheArticleUnderTheCursorWithoutJumping() = runBlocking {
         // 一進板游標就停在最新的那篇（153909）：跳過去 PTT 不回任何東西，等畫面變會等到逾時，所以直接按 Enter
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Numbered(153909)) }
         assertEquals(1, page.progress.firstLine)
         assertEquals(listOf("\r" + Keys.CTRL_L), ptt.received)
@@ -481,7 +460,7 @@ class SessionTest {
     @Test
     fun openPinnedArticleFromTheEnd() = runBlocking {
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Pinned(fromBottom = 0)) }
         assertEquals(listOf(Keys.END + "\r" + Keys.CTRL_L), ptt.received)
     }
@@ -490,7 +469,7 @@ class SessionTest {
     fun readsTheWholeArticlePageByPage() = runBlocking {
         // 真機錄的 7 頁：PgDn 一頁一頁翻，接起來是整篇；最後一頁之後不再按
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         var text = ArticleText.EMPTY + withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Numbered(153897)) }
         while (!text.complete) text += withTimeout(TEST_TIMEOUT_MS) { session.nextArticlePage("MobileComm", ArticleRef.Numbered(153897)) }
         assertEquals(138, text.lastLine)
@@ -503,7 +482,7 @@ class SessionTest {
     fun copyingTheWholeArticleReadsEveryPageThenGoesBackToTheList() = runBlocking {
         // 看板長按「複製全文」：打開、PgDn 翻到最後一頁（不多按）、左鍵退回列表
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val text = withTimeout(TEST_TIMEOUT_MS) { session.wholeArticle("MobileComm", ArticleRef.Numbered(153897)) }
         assertTrue(text.complete)
         assertEquals(138, text.lastLine)
@@ -512,7 +491,7 @@ class SessionTest {
         assertTrue("${session.page}", session.page is Page.ArticleList)
         // 終端停在文章中間（轉過螢幕之類的）：先 Home 回開頭再翻
         val ptt2 = bbs(ARTICLE_PAGES[2], articlePage = 2)
-        val session2 = connect(ptt2)
+        val session2 = connections.connect(ptt2)
         val text2 = withTimeout(TEST_TIMEOUT_MS) { session2.wholeArticle("MobileComm", ArticleRef.Numbered(153897)) }
         assertEquals(text.lines, text2.lines)
         assertEquals(listOf(Keys.HOME + Keys.CTRL_L) + List(6) { Keys.PAGE_DOWN + Keys.CTRL_L } + Keys.LEFT, ptt2.received)
@@ -522,7 +501,7 @@ class SessionTest {
     fun anArticleOpenedWhileCopyingWaitsUntilTheCopyIsBackOnTheList() = runBlocking {
         // 複製還在翻頁時點了另一篇：那篇要等複製退回列表才開。插在兩頁中間的話，終端上開著的是正在複製的那篇，會被當成要開的
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val copy = async { session.wholeArticle("MobileComm", ArticleRef.Numbered(153897)) }
         withTimeout(TEST_TIMEOUT_MS) { while (Keys.PAGE_DOWN + Keys.CTRL_L !in ptt.received) delay(10) }
         // 153909 是一進板游標所在的那篇：退回列表之後游標在它上面，只按 Enter
@@ -535,7 +514,7 @@ class SessionTest {
     fun reopeningAnArticleInTheMiddleGoesBackToTheTop() = runBlocking {
         // 轉螢幕之類的重進文章頁：終端停在第 3 頁，按 Home 回開頭（真機確認），App 才接得起來
         val ptt = bbs(ARTICLE_PAGES[2], articlePage = 2)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Numbered(153897)) }
         assertEquals(1, page.progress.firstLine)
         assertEquals(listOf(Keys.HOME + Keys.CTRL_L), ptt.received)
@@ -546,13 +525,13 @@ class SessionTest {
         // 「檢查新推文」：在文章裡按 Home 不會重讀檔案，要退回列表再打開。真機退回來游標停在那篇上，只按 Enter；
         // 假 PTT 退回的列表游標在 153909（fixture），所以這裡先跳序號
         val ptt = bbs(ARTICLE_PAGES[2], articlePage = 2)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.reloadArticle("MobileComm", ArticleRef.Numbered(153897)) }
         assertEquals(1, page.progress.firstLine)
         assertEquals(listOf(Keys.LEFT, "153897\r\r" + Keys.CTRL_L), ptt.received)
         // 不在文章裡就直接打開
         val ptt2 = bbs(ARTICLE_LIST)
-        val session2 = connect(ptt2)
+        val session2 = connections.connect(ptt2)
         withTimeout(TEST_TIMEOUT_MS) { session2.reloadArticle("MobileComm", ArticleRef.Numbered(153897)) }
         assertEquals(listOf("153897\r\r" + Keys.CTRL_L), ptt2.received)
     }
@@ -561,7 +540,7 @@ class SessionTest {
     fun theEndOfAnArticleIsOneKeyAway() = runBlocking {
         // 「到底」：End 一次到最後一頁，不一頁一頁翻
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val first = withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Numbered(153897)) }
         val end = withTimeout(TEST_TIMEOUT_MS) { session.articleEnd("MobileComm", ArticleRef.Numbered(153897)) }
         assertTrue(end.progress.isLast)
@@ -575,7 +554,7 @@ class SessionTest {
     @Test
     fun aPageByLineUsesPageDownNextAndJumpsOtherwise() = runBlocking {
         val ptt = bbs(ARTICLE_PAGES[6], articlePage = 6)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val ref = ArticleRef.Numbered(153897)
         // 最後一頁上要第 120 行：就在畫面上，不按
         assertEquals(116, withTimeout(TEST_TIMEOUT_MS) { session.articlePage("MobileComm", ref, line = 120) }.progress.firstLine)
@@ -594,18 +573,18 @@ class SessionTest {
     fun reloadingABoardLeavesItAndEntersAgain() = runBlocking {
         // 「重整」：左鍵退出看板、再退到主選單，主選單的 s 進來、End 到最後面，一次送出；拿到最新的那一頁
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.reloadBoard("MobileComm") }
         assertTrue("$page", page != null && page.isBoard("MobileComm") && !page.filtered)
         assertEquals(listOf(RELOAD), ptt.received)
         // 停在文章裡：先退回列表再做一樣的事
         val ptt2 = bbs(ARTICLE_PAGES[0])
-        val session2 = connect(ptt2)
+        val session2 = connections.connect(ptt2)
         withTimeout(TEST_TIMEOUT_MS) { session2.reloadBoard("MobileComm") }
         assertEquals(listOf(Keys.LEFT, RELOAD), ptt2.received)
         // 搜尋結果的「重整」：退出系列文章模式、再搜一次（同一個條件平常不會重搜，這裡要）
         val ptt3 = bbs(ARTICLE_LIST)
-        val session3 = connect(ptt3)
+        val session3 = connections.connect(ptt3)
         val search = ArticleSearch(SearchKind.TITLE, "綠線")
         withTimeout(TEST_TIMEOUT_MS) { session3.searchArticles("MobileComm", search) }
         val result = withTimeout(TEST_TIMEOUT_MS) { session3.reloadBoard("MobileComm", search) }
@@ -617,12 +596,12 @@ class SessionTest {
     fun reloadingGoesToTheNewestEvenWhenPttRemembersAnOldPosition() = runBlocking {
         // 真機：同一條連線再進同一個板，停在上次游標的位置。一起送出的 End 走到最後面，不用再按
         val ptt = bbs(ARTICLE_LIST, reentry = REMEMBERED_MIDDLE)
-        val page = withTimeout(TEST_TIMEOUT_MS) { connect(ptt).reloadBoard("MobileComm") }
+        val page = withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt).reloadBoard("MobileComm") }
         assertEquals(153909, page!!.articles.mapNotNull { it.index }.max())
         assertEquals(listOf(RELOAD), ptt.received)
         // 那頁就是最後面、游標在最後一列（沒有置底文的板）：分不出是不是尾巴，上移、End 回到原位，不會卡住
         val ptt3 = bbs(ARTICLE_LIST, end = REMEMBERED_LAST_ROW)
-        val page3 = withTimeout(TEST_TIMEOUT_MS) { connect(ptt3).reloadBoard("MobileComm") }
+        val page3 = withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt3).reloadBoard("MobileComm") }
         assertEquals(153889, page3!!.cursor)
         assertEquals(listOf(RELOAD, Keys.UP, Keys.END), ptt3.received)
     }
@@ -631,7 +610,7 @@ class SessionTest {
     fun showingABoardForTheFirstTimeGoesToTheNewest() = runBlocking {
         // 進板一起送出的 End 到最新那頁（再進板 PTT 停在舊的位置也一樣）；已經在最新那頁（看得到置底文）就不再按
         val ptt = bbs(FAVORITES_AFTER_BOARD, reentry = REMEMBERED_MIDDLE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showBoard("MobileComm", newest = true) }
         assertEquals(153909, page.articles.mapNotNull { it.index }.max())
         withTimeout(TEST_TIMEOUT_MS) { session.showBoard("MobileComm", newest = true) }
@@ -643,24 +622,24 @@ class SessionTest {
         // 進板畫面比一頁長：兩個 End 都被它吃掉（翻到最後、按掉任意鍵），PTT 停在上次游標的位置。
         // 舊的那頁看不到置底文、最下面那列不空：再按 End 到最後面
         val ptt = bbs(FAVORITES_AFTER_BOARD, reentry = REMEMBERED_MIDDLE, longNote = true)
-        val page = withTimeout(TEST_TIMEOUT_MS) { connect(ptt).showBoard("MobileComm", newest = true) }
+        val page = withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt).showBoard("MobileComm", newest = true) }
         assertEquals(153909, page.articles.mapNotNull { it.index }.max())
         assertEquals(listOf(ENTER_MOBILECOMM, Keys.END), ptt.received)
         // 游標在那頁最後一列：先上移一列再 End（直接 End 的話，已經是最後一筆時 PTT 不回、會等到逾時）
         val ptt2 = bbs(FAVORITES_AFTER_BOARD, reentry = REMEMBERED_LAST_ROW, longNote = true)
-        val page2 = withTimeout(TEST_TIMEOUT_MS) { connect(ptt2).showBoard("MobileComm", newest = true) }
+        val page2 = withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt2).showBoard("MobileComm", newest = true) }
         assertEquals(153909, page2.articles.mapNotNull { it.index }.max())
         assertEquals(listOf(ENTER_MOBILECOMM, Keys.UP, Keys.END), ptt2.received)
         // 不帶 newest（從文章退回來的那種）：不再走
         val ptt3 = bbs(FAVORITES_AFTER_BOARD, reentry = REMEMBERED_MIDDLE, longNote = true)
-        withTimeout(TEST_TIMEOUT_MS) { connect(ptt3).showBoard("MobileComm") }
+        withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt3).showBoard("MobileComm") }
         assertEquals(listOf(ENTER_MOBILECOMM), ptt3.received)
     }
 
     @Test
     fun searchByTitlePressesSlashThenTypesTheKeyword() = runBlocking {
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.TITLE, "綠線")) }
         assertTrue("$page", page != null && page.filtered)
         assertEquals(listOf(1, 2, 3), page!!.articles.map { it.index })
@@ -673,7 +652,7 @@ class SessionTest {
     @Test
     fun searchByAuthorAndByPushCountUseTheirOwnKeys() = runBlocking {
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.AUTHOR, "chanifa")) }
         assertEquals(listOf("a", "chanifa\r"), ptt.received)
         // 換一種搜尋：先按左鍵離開上一次的結果
@@ -684,7 +663,7 @@ class SessionTest {
     @Test
     fun noResultsDismissesTheMessageAndReturnsNull() = runBlocking {
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.TITLE, "沒有這種東西")) }
         assertEquals(null, page)
         assertEquals(listOf("/", "沒有這種東西\r", "\r"), ptt.received)
@@ -694,7 +673,7 @@ class SessionTest {
     @Test
     fun aDeniedSearchSaysWhy() = runBlocking {
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.TITLE, "太頻繁")) } }
             .exceptionOrNull()
         assertTrue("$e", e is RefusedException && e.message == "搜尋太頻繁，請於 20:15 後再試。")
@@ -706,7 +685,7 @@ class SessionTest {
     fun aSlowedSearchGoesOnAfterTheNotice() = runBlocking {
         // 「使用限制 / 限速中」不是拒絕：按掉之後 PTT 照樣搜，等到結果
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.TITLE, "慢一點")) }
         assertTrue("$page", page != null && page.filtered)
         assertEquals(listOf("/", "慢一點\r", "\r"), ptt.received)
@@ -716,7 +695,7 @@ class SessionTest {
     fun openingASearchResultJumpsWithinTheResults() = runBlocking {
         val search = ArticleSearch(SearchKind.TITLE, "綠線")
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", search) }
         withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Numbered(2), search) }
         assertEquals(listOf("/", "綠線\r", "2\r\r" + Keys.CTRL_L), ptt.received)
@@ -731,7 +710,7 @@ class SessionTest {
         // 文章頁「⋮」的「尋找同作者文章」：終端停在標題搜尋結果裡的一篇。左鍵退出文章、左鍵退出那次的結果，再搜作者
         val byTitle = ArticleSearch(SearchKind.TITLE, "綠線")
         val ptt = bbs(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", byTitle) }
         withTimeout(TEST_TIMEOUT_MS) { session.openArticle("MobileComm", ArticleRef.Numbered(2), byTitle) }
         val page = withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.AUTHOR, "chanifa")) }
@@ -742,7 +721,7 @@ class SessionTest {
     @Test
     fun showBoardLeavesTheSearchResultsWithLeftKey() = runBlocking {
         val ptt = bbs(SEARCH_RESULTS)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showBoard("MobileComm") }
         assertTrue(!page.filtered)
         assertEquals(listOf(Keys.LEFT), ptt.received)
@@ -752,7 +731,7 @@ class SessionTest {
     fun searchingWhileInSomeoneElsesResultsLeavesThemFirst() = runBlocking {
         // 終端停在不知道誰搜的結果（例如在終端畫面自己搜的）：先退出來再搜
         val ptt = bbs(SEARCH_RESULTS)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.searchArticles("MobileComm", ArticleSearch(SearchKind.TITLE, "綠線")) }
         assertEquals(listOf(Keys.LEFT, "/", "綠線\r"), ptt.received)
     }
@@ -760,7 +739,7 @@ class SessionTest {
     @Test
     fun favoritesFromSearchResultsNeedTwoLeftKeys() = runBlocking {
         val ptt = bbs(SEARCH_RESULTS)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
         assertEquals(listOf(Keys.LEFT, Keys.LEFT), ptt.received)
     }
@@ -768,7 +747,7 @@ class SessionTest {
     @Test
     fun backFromArticleToBoardToFavoritesWithLeftKey() = runBlocking {
         val ptt = bbs(ARTICLE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.showBoard("MobileComm") }
         assertEquals(listOf(Keys.LEFT), ptt.received)
         withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
@@ -813,7 +792,7 @@ class SessionTest {
     fun olderArticlesJumpsToTheOneBeforeTheOldestListed() = runBlocking {
         // 跳過去的那篇排在頁面中間：一次就多了大半頁
         val ptt = longBoard { it - 10 }
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val older = withTimeout(TEST_TIMEOUT_MS) { session.olderArticles("Stock", before = 46) }
         assertEquals((35..45).toList(), older.indices())
         assertEquals(listOf("45\r"), ptt.received)
@@ -823,7 +802,7 @@ class SessionTest {
     fun olderArticlesPagesUpWhenTheJumpLandsAtTheTopOfThePage() = runBlocking {
         // 跳過去的那篇在頁首：只多了一篇，再按 PgUp 往前一頁
         val ptt = longBoard { it }
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val older = withTimeout(TEST_TIMEOUT_MS) { session.olderArticles("Stock", before = 46) }
         assertEquals((25..45).toList(), older.indices())
         assertEquals(listOf("45\r", Keys.PAGE_UP), ptt.received)
@@ -832,7 +811,7 @@ class SessionTest {
     @Test
     fun olderArticlesWithTheJumpLandingAtTheBottom() = runBlocking {
         val ptt = longBoard { it - PAGE + 1 }
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val older = withTimeout(TEST_TIMEOUT_MS) { session.olderArticles("Stock", before = 46) }
         assertEquals((26..45).toList(), older.indices())
         assertEquals(listOf("45\r"), ptt.received)
@@ -842,7 +821,7 @@ class SessionTest {
     fun olderArticlesJumpsEvenWhenTheTerminalIsOnAMuchOlderPage() = runBlocking {
         // 搜尋結果按左鍵退出來，終端停在很久以前的那頁：整頁都比 before 小，但跟列出來的不相鄰，不能直接收
         val ptt = longBoard(at = PAGE) { it - 10 }
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val older = withTimeout(TEST_TIMEOUT_MS) { session.olderArticles("Stock", before = 46) }
         assertEquals((35..45).toList(), older.indices())
         assertEquals(listOf("45\r"), ptt.received)
@@ -852,7 +831,7 @@ class SessionTest {
     fun olderArticlesUsesThePageOnTheTerminalWhenItHasTheOneBefore() = runBlocking {
         // 終端現在那頁就有 before - 1 那篇：不打序號（跳到原地 PTT 不回）
         val ptt = longBoard(at = 50) { it }
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val older = withTimeout(TEST_TIMEOUT_MS) { session.olderArticles("Stock", before = 46) }
         assertEquals((31..45).toList(), older.indices())
         assertEquals(emptyList<String>(), ptt.received)
@@ -862,7 +841,7 @@ class SessionTest {
     fun olderArticlesStopAtTheFirstOne() = runBlocking {
         // 第 1 篇已經在畫面上：不再按 PgUp（翻到最前面再往前可能繞到最後一頁）
         val ptt = longBoard { it }
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val older = withTimeout(TEST_TIMEOUT_MS) { session.olderArticles("Stock", before = 2) }
         assertEquals(listOf(1), older.indices())
         assertEquals(listOf("1\r"), ptt.received)
@@ -871,7 +850,7 @@ class SessionTest {
     @Test
     fun unknownScreenFailsInsteadOfPressingKeys() = runBlocking {
         val ptt = bbs(Fixtures.text("unknown"))
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
             fail("認不出來的畫面不該走得到我的最愛")
@@ -903,7 +882,7 @@ class SessionTest {
             (VOTE_PROMPT to VOTE_DEFAULT) to ARTICLE_LIST,
             (ARTICLE_LIST to Keys.LEFT) to FAVORITES_AFTER_BOARD,
         )
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val page = withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
         assertEquals(listOf(VOTE_DEFAULT, Keys.LEFT), ptt.received)
         assertTrue("$page", !page.allBoards && !page.inClass)
@@ -918,7 +897,7 @@ class SessionTest {
             (VOTE_CANCELLED to "\r") to ARTICLE_LIST,
             (ARTICLE_LIST to Keys.LEFT) to FAVORITES_AFTER_BOARD,
         )
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
         assertEquals(listOf(VOTE_CANCEL, "\r", Keys.LEFT), ptt.received)
     }
@@ -928,7 +907,7 @@ class SessionTest {
         // 終端停在編輯器：走路不自己放棄（字會不見），丟例外讓 App 問使用者
         for (screen in listOf(EDITOR, SAVE_PROMPT)) {
             val ptt = scripted(screen)
-            val session = connect(ptt)
+            val session = connections.connect(ptt)
             try {
                 withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
                 fail("停在編輯器不該走得到我的最愛")
@@ -947,7 +926,7 @@ class SessionTest {
             (SAVE_PROMPT to "a\r") to ARTICLE_LIST,
             (ARTICLE_LIST to Keys.LEFT) to FAVORITES_AFTER_BOARD,
         )
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.abandonEditor() }
         assertEquals(listOf(Keys.ctrl('X'), "a\r"), ptt.received)
         assertTrue(session.page is Page.ArticleList)
@@ -959,7 +938,7 @@ class SessionTest {
     @Test
     fun abandoningFromTheSaveQuestionOnlyAnswersA() = runBlocking {
         val ptt = scripted(SAVE_PROMPT, (SAVE_PROMPT to "a\r") to ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.abandonEditor() }
         assertEquals(listOf("a\r"), ptt.received)
         assertTrue(session.page is Page.ArticleList)
@@ -968,7 +947,7 @@ class SessionTest {
     @Test
     fun abandoningOutsideTheEditorPressesNothing() = runBlocking {
         val ptt = scripted(ARTICLE_LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.abandonEditor() }
         assertEquals(emptyList<String>(), ptt.received)
     }

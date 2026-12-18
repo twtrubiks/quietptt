@@ -4,14 +4,8 @@ import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.terminal.Screen
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,18 +19,11 @@ import org.junit.Test
  * 真機畫面在 `RealActionScreensTest`；真機不一樣時以真機為準改。
  */
 class ReplyPostTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
+        connections.close()
     }
 
     // ---- 畫面辨識 ----
@@ -81,7 +68,7 @@ class ReplyPostTest {
     @Test
     fun footerGoesAfterTheQuote() = runBlocking {
         val ptt = mobileComm()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個", footer = "-----\nSent from QuietPTT"))
         }
@@ -95,7 +82,7 @@ class ReplyPostTest {
     @Test
     fun footerFollowsTheBodyWithoutAQuote() = runBlocking {
         val ptt = mobileComm()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個", quote = false, footer = "-----\nSent from QuietPTT"))
         }
@@ -105,7 +92,7 @@ class ReplyPostTest {
     @Test
     fun replyKeepsTheTitleQuotesAndTypesAboveTheQuote() = runBlocking {
         val ptt = mobileComm()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("我也遇到\n一樣的問題", signature = '1')) }
         assertTrue(list.isBoard("MobileComm"))
         // 游標移過去、y、看板、採用原標題、引用；內文打在引言上面（後面空一行）；存檔、簽名檔、任意鍵
@@ -118,7 +105,7 @@ class ReplyPostTest {
     @Test
     fun replyWithANewTitleAndNoQuote() = runBlocking {
         val ptt = mobileComm()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個", title = "Re: 改個標題", quote = false))
         }
@@ -131,7 +118,7 @@ class ReplyPostTest {
     @Test
     fun aChangedBoardIsNotRepliedTo() = runBlocking {
         val ptt = mobileComm()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) {
                 session.replyPost("MobileComm", 153897, ORIGINAL.copy(title = "[討論] 別篇"), PostReply("推一個"))
@@ -147,7 +134,7 @@ class ReplyPostTest {
     @Test
     fun aBoardThatCannotBeRepliedToSaysWhy() = runBlocking {
         val ptt = mobileComm(onY = CANNOT_REPLY)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個")) }
             fail("無法回應至看板不該成功")
@@ -161,7 +148,7 @@ class ReplyPostTest {
     @Test
     fun aNoReplyBoardIsAnsweredNo() = runBlocking {
         val ptt = mobileComm(onY = NO_REPLY)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個")) }
             fail("不開放回文不該成功")
@@ -175,7 +162,7 @@ class ReplyPostTest {
     @Test
     fun aClosedArticleIsNotRepliedTo() = runBlocking {
         val ptt = mobileComm(onY = CLOSED)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個")) }
             fail("已結案不該回")
@@ -189,7 +176,7 @@ class ReplyPostTest {
     @Test
     fun tooMuchQuoteGoesBackToTheEditorAndAbandons() = runBlocking {
         val ptt = mobileComm(quoteRatio = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("+1")) }
             fail("引言太多不該成功")
@@ -209,21 +196,13 @@ class ReplyPostTest {
     @Test
     fun aProblemAfterSavingSaysThePostMayBeOut() = runBlocking {
         val ptt = mobileComm(strangeAfterSave = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個")) }
             fail("認不出存檔之後的畫面不該成功")
         } catch (e: PostUnconfirmedException) {
             assertTrue(e.message!!, e.message!!.contains("可能已經發出去了"))
         }
-    }
-
-    private suspend fun connect(ptt: FakePtt): Session {
-        fakes += ptt.start()
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
     }
 
     /**

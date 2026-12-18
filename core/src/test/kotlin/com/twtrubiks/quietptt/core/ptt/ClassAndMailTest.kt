@@ -3,18 +3,12 @@ package com.twtrubiks.quietptt.core.ptt
 import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
 import java.util.Collections
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,18 +22,11 @@ import org.junit.Test
  * 沒寫到的組合不回應（測試就會等到逾時而失敗）。
  */
 class ClassAndMailTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
+        connections.close()
     }
 
     /**
@@ -100,17 +87,10 @@ class ClassAndMailTest {
                 at = next
                 show(drawn(next))
             }
-        }.also { fakes += it.start() }
+        }.also { connections.start(it) }
     }
 
-    private suspend fun connect(ptt: FakePtt): Session {
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
-    }
-
-    private fun <T> run(ptt: FakePtt, block: suspend Session.() -> T): T = runBlocking { withTimeout(TEST_TIMEOUT_MS) { connect(ptt).block() } }
+    private fun <T> run(ptt: FakePtt, block: suspend Session.() -> T): T = runBlocking { withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt).block() } }
 
     @Test
     fun classesFromTheMainMenu() {
@@ -272,7 +252,7 @@ class ClassAndMailTest {
         val ptt = bbs(MAIN_MENU, newMail = true)
         val seen = Collections.synchronizedList(mutableListOf<Boolean?>())
         run(ptt) {
-            val watching = scope.launch(start = CoroutineStart.UNDISPATCHED) { newMail.collect { seen += it } }
+            val watching = connections.scope.launch(start = CoroutineStart.UNDISPATCHED) { newMail.collect { seen += it } }
             showMails()
             assertEquals(true, newMail.value)
             wholeMail(2)
