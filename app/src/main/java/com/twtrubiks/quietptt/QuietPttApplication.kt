@@ -43,6 +43,9 @@ class AppContainer(context: Context) {
     /** 文章列表每列的日期後面顯示「#序號」（預設開）：看板與搜尋結果的列表。 */
     val showArticleIndex = BoolSetting(settings, "show_article_index", true)
 
+    /** 終端畫面整頁（預設開：24x80 整個塞進畫面，不用拖）；關掉是放大（字照高度算、橫著捲）。終端畫面右上角切換。 */
+    val terminalWholePage = BoolSetting(settings, "terminal_whole_page", true)
+
     /** 連線方式，預設 SSH；切換後下次連線才生效。 */
     val transport = EnumSetting(settings, "transport", TransportKind.entries, TransportKind.SSH)
 
