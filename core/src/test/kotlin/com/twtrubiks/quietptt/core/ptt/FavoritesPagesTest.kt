@@ -3,14 +3,8 @@ package com.twtrubiks.quietptt.core.ptt
 import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.terminal.Screen
 import com.twtrubiks.quietptt.core.transport.FakePtt
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -22,18 +16,11 @@ import org.junit.Test
  * 頁首是 (游標 / 20) * 20。畫面沒變就不送（游標已經在那裡）。
  */
 class FavoritesPagesTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
+        connections.close()
     }
 
     /** [total] 筆的我的最愛，游標一開始在 [cursor]（0 起），[separators] 是分隔線的序號（1 起）。 */
@@ -57,17 +44,10 @@ class FavoritesPagesTest {
             }
             val after = screen()
             if (after != before) show(after)
-        }.also { fakes += it.start() }
+        }.also { connections.start(it) }
     }
 
-    private suspend fun connect(ptt: FakePtt): Session {
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
-    }
-
-    private fun all(ptt: FakePtt): List<Board> = runBlocking { withTimeout(TEST_TIMEOUT_MS) { connect(ptt).allFavorites() } }
+    private fun all(ptt: FakePtt): List<Board> = runBlocking { withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt).allFavorites() } }
 
     @Test
     fun oneShortPageSendsNothing() {

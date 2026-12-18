@@ -3,14 +3,8 @@ package com.twtrubiks.quietptt.core.ptt
 import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.terminal.Screen
 import com.twtrubiks.quietptt.core.transport.FakePtt
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -22,18 +16,11 @@ import org.junit.Test
  * 主選單是真機的 fixture，其他畫面照 pttbbs `menu.c`／`user.c` 排的，**沒有真機畫面**。
  */
 class SignaturesTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
+        connections.close()
     }
 
     @Test
@@ -60,7 +47,7 @@ class SignaturesTest {
     @Test
     fun readsEveryPageUntilItWrapsAndComesBackToTheMainMenu() = runBlocking {
         val ptt = bbs(FIRST_PAGE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val found = withTimeout(TEST_TIMEOUT_MS) { session.signatures() }
         assertEquals(listOf(1, 2, 4, 7), found.map { it.number })
         // 第 4 個在第一批被截掉，第二批重印了完整的
@@ -77,7 +64,7 @@ class SignaturesTest {
     @Test
     fun onePageIsNotTurned() = runBlocking {
         val ptt = bbs(ONLY_PAGE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val found = withTimeout(TEST_TIMEOUT_MS) { session.signatures() }
         assertEquals(listOf(3), found.map { it.number })
         assertEquals(listOf(listOf("唯一的簽名檔")), found.map { it.lines })
@@ -88,17 +75,9 @@ class SignaturesTest {
     @Test
     fun noSignaturesAtAll() = runBlocking {
         val ptt = bbs(NO_SIGNATURES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals(emptyList<SignatureFile>(), withTimeout(TEST_TIMEOUT_MS) { session.signatures() })
         assertTrue("${session.page}", session.page is Page.MainMenu)
-    }
-
-    private suspend fun connect(ptt: FakePtt): Session {
-        fakes += ptt.start()
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
     }
 
     /** [first] 是進編輯簽名檔看到的第一個畫面；是 [FIRST_PAGE] 的話答 n 換 [SECOND_PAGE]、再答 n 繞回來。 */

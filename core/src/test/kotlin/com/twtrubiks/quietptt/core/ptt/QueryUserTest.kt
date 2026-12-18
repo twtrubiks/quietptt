@@ -3,14 +3,8 @@ package com.twtrubiks.quietptt.core.ptt
 import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -22,18 +16,11 @@ import org.junit.Test
  * Enter、左鍵回主選單。主選單是真機的 fixture，其他畫面照 pttbbs `menu.c`／`talk.c` 排的，**沒有真機畫面**。
  */
 class QueryUserTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
+        connections.close()
     }
 
     @Test
@@ -44,7 +31,7 @@ class QueryUserTest {
     @Test
     fun queryMovesToTheItemTypesTheIdAndReadsTheFields() = runBlocking {
         val ptt = bbs()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val info = withTimeout(TEST_TIMEOUT_MS) { session.queryUser("someone") }!!
         assertEquals("someone", info.id)
         assertEquals("小明", info.nickname)
@@ -60,7 +47,7 @@ class QueryUserTest {
     @Test
     fun unknownIdComesBackToTheMenu() = runBlocking {
         val ptt = bbs()
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertNull(withTimeout(TEST_TIMEOUT_MS) { session.queryUser("nobody") })
         assertEquals(listOf("t\r", Keys.DOWN + "\r", "nobody\r", Keys.LEFT), ptt.received)
     }
@@ -68,7 +55,7 @@ class QueryUserTest {
     @Test
     fun aSlowedQueryStillReadsTheFields() = runBlocking {
         val ptt = bbs(alert = "限速中")
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertEquals("someone", withTimeout(TEST_TIMEOUT_MS) { session.queryUser("someone") }?.id)
         assertEquals(listOf("t\r", Keys.DOWN + "\r", "someone\r", "\r", "\r", Keys.LEFT), ptt.received)
     }
@@ -76,19 +63,11 @@ class QueryUserTest {
     @Test
     fun aRefusedQuerySaysWhyInsteadOfNobody() = runBlocking {
         val ptt = bbs(alert = "查詢")
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.queryUser("someone") } }.exceptionOrNull()
         assertTrue("$e", e is RefusedException && e.message == "查詢太頻繁，請於 20:15 後再試。")
         assertEquals(listOf("t\r", Keys.DOWN + "\r", "someone\r", "\r", Keys.LEFT), ptt.received)
         assertTrue("${session.page}", session.page is Page.MainMenu)
-    }
-
-    private suspend fun connect(ptt: FakePtt): Session {
-        fakes += ptt.start()
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
     }
 
     /** [alert] 是查 someone 時先跳的「使用限制」狀態（「限速中」按掉之後照樣印資料；「查詢」是拒絕，回到選單）。 */

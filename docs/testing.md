@@ -7,6 +7,8 @@
 - `core/src/test/`：`Big5UaoTest`、`TerminalTest`（跳脫序列、全形字、夾在字中間的顏色、捲動）、`ScreenParserTest`（吃 fixture）
 - `core/src/test/.../transport/FakePtt`：用 `mockwebserver3` 開的假 ws.ptt.cc。連上送第一個畫面，之後照收到的 frame 換畫面（畫面是 fixture 文字，
   送出前用 CUP 一列一列定位、編成 Big5-UAO）。`received` 記下 App 送的每一個 frame（`Session.send` 一次一個 frame）
+  - 連假 PTT 一律用 `core/src/test/.../ptt/FakeConnections`（每個測試類別一個，`@After` 叫 `close()`）：`connect` 連上之後**等到第一個畫面**才回來。
+    假 PTT 是連上之後才送第一個畫面，JVM 剛起來時可能晚超過 `QUIET_MS`；不等的話，測試接著叫的 `goToFavorites` 之類會把還沒畫的空白畫面當成畫完了
   - `WebSocketTransportTest`：Origin、binary frame 進出、一個字拆在兩個 frame、對方關掉時 `read` 回 null
 - `core/src/test/.../summary/ClaudeClientTest`：用 `mockwebserver3` 開的假 api.anthropic.com：送出去的請求（金鑰、模型、effort、整篇文章）、
   串流回應接成摘要、追問時帶著文章（標成可以快取）、摘要與前面的問答、被拒絕／中途斷掉／HTTP 錯誤各說成什麼、取消會關掉連線。不連真的 Claude API

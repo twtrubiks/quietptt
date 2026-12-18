@@ -4,14 +4,8 @@ import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.terminal.Screen
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
-import com.twtrubiks.quietptt.core.transport.WebSocketTransport
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,18 +19,11 @@ import org.junit.Test
  * 提示的畫面照 pttbbs `board.c`／`name.c`／`bbs.c`／`edit.c` 原始碼排的（真機畫面在 `RealActionScreensTest`）；真機不一樣時以真機為準改。
  */
 class ActionsTest {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+    private val connections = FakeConnections()
 
     @After
     fun tearDown() {
-        sessions.forEach { it.close() }
-        fakes.forEach { it.close() }
-        scope.cancel()
-        client.dispatcher.executorService.shutdown()
-        client.connectionPool.evictAll()
+        connections.close()
     }
 
     // ---- 畫面辨識 ----
@@ -127,7 +114,7 @@ class ActionsTest {
     @Test
     fun removeFavoriteMovesTheCursorPressesDAndAnswersY() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.removeFavorite(Board(2, "MobileComm", "資訊", "")) }
         assertEquals(listOf("2\r", "d", "y\r"), ptt.received)
         assertEquals(listOf("Stock", "Soft_Job", "Gossiping"), boards.map { it.name })
@@ -136,7 +123,7 @@ class ActionsTest {
     @Test
     fun markFavoriteReadMovesTheCursorAndPressesLowercaseV() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.markFavoriteRead(Board(2, "MobileComm", "資訊", "", unread = true), read = true) }
         assertEquals(listOf("2\r", "v"), ptt.received)
         assertEquals(listOf(true, false, true, true), boards.map { it.unread })
@@ -145,7 +132,7 @@ class ActionsTest {
     @Test
     fun markFavoriteUnreadPressesUppercaseV() = runBlocking {
         val ptt = bbs(FAVORITES_2_READ)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.markFavoriteRead(Board(2, "MobileComm", "資訊", ""), read = false) }
         assertEquals(listOf("V"), ptt.received)
         assertEquals(listOf(true, true, true, true), boards.map { it.unread })
@@ -155,7 +142,7 @@ class ActionsTest {
     fun markFavoriteReadPressesNothingWhenPttAlreadyAgrees() = runBlocking {
         // App 列的是舊的（還有藍點），PTT 上已經沒有「ˇ」：再按 v 畫面不會變
         val ptt = bbs(FAVORITES_2_READ)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.markFavoriteRead(Board(2, "MobileComm", "資訊", "", unread = true), read = true) }
         assertEquals(emptyList<String>(), ptt.received)
         assertEquals(listOf(true, false, true, true), boards.map { it.unread })
@@ -164,7 +151,7 @@ class ActionsTest {
     @Test
     fun moveFavoriteAnswersTheNewPosition() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.moveFavorite(Board(2, "MobileComm", "資訊", ""), 1) }
         assertEquals(listOf("2\r", "M", "1\r"), ptt.received)
         assertEquals(listOf("MobileComm", "Stock", "Soft_Job", "Gossiping"), boards.map { it.name })
@@ -175,7 +162,7 @@ class ActionsTest {
         // App 列的是舊的：以為第 2 個是 Gossiping，PTT 上第 2 個是 MobileComm。游標移過去看到不對就停，不按 d、M
         for (action in listOf<suspend Session.(Board) -> Unit>({ removeFavorite(it) }, { moveFavorite(it, 1) })) {
             val ptt = bbs(FAVORITES)
-            val session = connect(ptt)
+            val session = connections.connect(ptt)
             try {
                 withTimeout(TEST_TIMEOUT_MS) { session.action(Board(2, "Gossiping", "綜合", "")) }
                 fail("序號對到別的板不該動手")
@@ -189,7 +176,7 @@ class ActionsTest {
     @Test
     fun aDeleteQuestionLeftOnScreenIsAnsweredNo() = runBlocking {
         val ptt = bbs(DELETE_FAVORITE_CONFIRM)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.allFavorites() }
         assertEquals(listOf("n\r"), ptt.received)
         assertEquals(listOf("Stock", "MobileComm", "Soft_Job", "Gossiping"), boards.map { it.name })
@@ -198,7 +185,7 @@ class ActionsTest {
     @Test
     fun moveFavoriteOutOfRangeIsReported() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.moveFavorite(Board(2, "MobileComm", "資訊", ""), 99) }
             fail("超出範圍不該成功")
@@ -211,7 +198,7 @@ class ActionsTest {
     @Test
     fun addFavoriteTypesTheBoardNameAfterA() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertTrue(withTimeout(TEST_TIMEOUT_MS) { session.addFavorite("Test") })
         assertEquals(listOf("a", "Test\r"), ptt.received)
     }
@@ -219,7 +206,7 @@ class ActionsTest {
     @Test
     fun addFavoriteAlreadyThereSendsNothing() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         assertFalse(withTimeout(TEST_TIMEOUT_MS) { session.addFavorite("mobilecomm") })
         assertEquals(emptyList<String>(), ptt.received)
     }
@@ -227,7 +214,7 @@ class ActionsTest {
     @Test
     fun addFavoriteOfAMissingBoardFails() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.addFavorite("NoSuchBoard") }
             fail("沒有這個板不該成功")
@@ -240,7 +227,7 @@ class ActionsTest {
     @Test
     fun searchBoardsByNameListsCandidatesThenCancels() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.searchBoards("Mob").boards }
         assertEquals(listOf("MobileComm", "Mobile_Fav", "MobilePay", "Mobile-game", "MobileSales"), boards.map { it.name })
         // s、打字加空白、（PTT 自動補成 Mobile）刪掉 6 個字加 Enter 取消
@@ -251,7 +238,7 @@ class ActionsTest {
     @Test
     fun searchBoardsByKeywordListsAllBoardsWithSlash() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.searchBoards("手機").boards }
         assertEquals(listOf("MobileComm"), boards.map { it.name })
         assertEquals("[通訊] 手機o平板o資費 請進!", boards[0].title)
@@ -263,7 +250,7 @@ class ActionsTest {
     @Test
     fun searchBoardsByKeywordWithNoMatchDismissesTheMessage() = runBlocking {
         val ptt = bbs(FAVORITES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val boards = withTimeout(TEST_TIMEOUT_MS) { session.searchBoards("沒有這種板").boards }
         assertEquals(emptyList<Board>(), boards)
         assertEquals(listOf("y", "/", "沒有這種板\r", "\r", "y"), ptt.received)
@@ -273,7 +260,7 @@ class ActionsTest {
     @Test
     fun showFavoritesLeavesTheAllBoardsListing() = runBlocking {
         val ptt = bbs(ALL_BOARDS)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
         assertEquals(listOf("y"), ptt.received)
     }
@@ -283,7 +270,7 @@ class ActionsTest {
     @Test
     fun pushAnswersTypeTextAndConfirm() = runBlocking {
         val ptt = bbs(ARTICLE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.BOO, "嘘一下") }
         assertEquals(listOf("X", "2", "嘘一下", "\r", "y\r"), ptt.received)
         assertTrue(session.page is Page.ArticleList)
@@ -293,7 +280,7 @@ class ActionsTest {
     fun aPushThatDoesNotFitIsClearedAndNotSent() = runBlocking {
         // 「推 someone:」：60－7＝53 個 byte。打 54 個，PTT 丟掉最後一個：清掉（Ctrl-C）、不按 Enter，說這個板最多幾個
         val ptt = bbs(ARTICLE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "a".repeat(54)) }
             fail("太長了不該送出")
@@ -309,7 +296,7 @@ class ActionsTest {
         // 對齊的板：代號補到 12 個字，60－12＝48；再開了 IP 的板少 15：33。中文放不下就丟掉，後面的英數字還放得下照收
         for ((room, expected) in listOf(48 to 48, 33 to 33)) {
             val ptt = bbs(ARTICLE, pushPrompt = "推 someone     :", pushRoom = room)
-            val session = connect(ptt)
+            val session = connections.connect(ptt)
             try {
                 withTimeout(TEST_TIMEOUT_MS) {
                     session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "a".repeat(room - 1) + "中b")
@@ -325,7 +312,7 @@ class ActionsTest {
     fun aModeratorOnAClosedBoardIsNotPushedForcibly() = runBlocking {
         // 板主在禁止推文的板：不替使用者用管理身份推，答預設的不要、說原因
         val ptt = bbs(ARTICLE, moderatorOnClosedBoard = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "公告") } }
             .exceptionOrNull()
         assertTrue("$e", e is RefusedException && e.message!!.contains("禁止推文"))
@@ -336,14 +323,14 @@ class ActionsTest {
     fun booingWhereBoosAreOffIsCancelledNotTurnedIntoAnArrow() = runBlocking {
         // 選單沒有「2.給它噓聲」：答 2 PTT 會默默換成 →。答 1 進輸入框、Ctrl-C 清掉，什麼都不推
         val ptt = bbs(ARTICLE, noBoo = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val e = runCatching { withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.BOO, "噓") } }
             .exceptionOrNull()
         assertTrue("$e", e is RefusedException && e.message!!.contains("不能噓"))
         assertEquals(listOf("X", "1", Keys.ctrl('C')), ptt.received)
         // 推照樣可以
         val ptt2 = bbs(ARTICLE, noBoo = true)
-        val session2 = connect(ptt2)
+        val session2 = connections.connect(ptt2)
         withTimeout(TEST_TIMEOUT_MS) { session2.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "推") }
         assertEquals(listOf("X", "1", "推", "\r", "y\r"), ptt2.received)
     }
@@ -351,7 +338,7 @@ class ActionsTest {
     @Test
     fun aPushThatJustFitsIsSent() = runBlocking {
         val ptt = bbs(ARTICLE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "一".repeat(26) + "a") }
         assertEquals(listOf("X", "1", "一".repeat(26) + "a", "\r", "y\r"), ptt.received)
     }
@@ -359,7 +346,7 @@ class ActionsTest {
     @Test
     fun pushAsTheAuthorSkipsTheTypeQuestion() = runBlocking {
         val ptt = bbs(ARTICLE, owner = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "補充") }
         assertEquals(listOf("X", "補充", "\r", "y\r"), ptt.received)
     }
@@ -367,7 +354,7 @@ class ActionsTest {
     @Test
     fun pushDeniedSaysWhy() = runBlocking {
         val ptt = bbs(ARTICLE, canPush = false)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.push("MobileComm", ArticleRef.Numbered(153897), PushType.PUSH, "x") }
             fail("不給推不該成功")
@@ -393,7 +380,7 @@ class ActionsTest {
     @Test
     fun articleInfoMovesTheCursorAndPressesQTogether() = runBlocking {
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val info = withTimeout(TEST_TIMEOUT_MS) { session.articleInfo("MobileComm", ArticleRef.Numbered(153897)) }
         assertEquals("1f2-Ab_9", info.aid)
         // 按掉框用 Enter，不用 Q（框裡再按 Q 是切換列表顯示文章價格）
@@ -405,7 +392,7 @@ class ActionsTest {
     fun articleInfoOnTheCursorOnlyPressesQ() = runBlocking {
         // 游標已經在那篇上：跳過去 PTT 什麼都不回，不打序號
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val info = withTimeout(TEST_TIMEOUT_MS) { session.articleInfo("MobileComm", ArticleRef.Numbered(153909)) }
         assertEquals("1fA0zz-Q", info.aid)
         assertEquals(listOf("Q", "\r"), ptt.received)
@@ -414,7 +401,7 @@ class ActionsTest {
     @Test
     fun articleInfoOfAPinnedArticleCountsFromTheEnd() = runBlocking {
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val info = withTimeout(TEST_TIMEOUT_MS) { session.articleInfo("MobileComm", ArticleRef.Pinned(fromBottom = 1)) }
         assertEquals(listOf(Keys.END + Keys.UP + "Q", "\r"), ptt.received)
         assertEquals("1Zz9_-aB", info.aid)
@@ -426,7 +413,7 @@ class ActionsTest {
         // 文章頁「⋮」的「查詢文章資訊」：終端開著那篇，左鍵退回列表（游標就在那篇上，只按 Q），框按掉停在列表；
         // 之後文章頁往下讀，自己再打開那篇（游標還在上面，只按 Enter）
         val ptt = bbs(ARTICLE)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val info = withTimeout(TEST_TIMEOUT_MS) { session.articleInfo("MobileComm", ArticleRef.Numbered(153909)) }
         assertEquals("1fA0zz-Q", info.aid)
         assertTrue("${session.page}", session.page is Page.ArticleList)
@@ -450,7 +437,7 @@ class ActionsTest {
     @Test
     fun deleteMovesTheCursorThenAnswersY() = runBlocking {
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 153897) }
         assertTrue(list.articles.first { it.index == 153897 }.deleted)
         assertEquals(listOf("153897\r", "d", "y\r"), ptt.received)
@@ -460,7 +447,7 @@ class ActionsTest {
     fun aNoticeAfterDeletingIsDismissed() = runBlocking {
         // 真機（Test 板）：答 y 之後列表上疊一個「請按任意鍵繼續」；文章確實刪了，不能當成失敗
         val ptt = bbs(LIST, deleteNotice = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 153897) }
         assertTrue(list.articles.first { it.index == 153897 }.deleted)
         assertEquals(listOf("153897\r", "d", "y\r", "\r"), ptt.received)
@@ -470,7 +457,7 @@ class ActionsTest {
     fun aDeleteThatLeavesNoRowStillCounts() = runBlocking {
         // 看板上人少時 PTT 不留「-」那列：那個序號換成下一篇。不是同一篇（作者、日期不一樣）就是刪掉了
         val ptt = bbs(LIST, deleteForm = true, deleteRemoves = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 153897) }
         assertEquals("mizukawa", list.articles.first { it.index == 153897 }.author)
         assertEquals(listOf("153897\r", "d", "y\r", "\r"), ptt.received)
@@ -480,7 +467,7 @@ class ActionsTest {
     fun deleteInTheFullScreenForm() = runBlocking {
         // 真機（整個畫面的表單）：按 d 整個畫面清掉、第 4 列問；答 y 之後那列換成「已刪除文章。」、任意鍵，按掉回到列表
         val ptt = bbs(LIST, deleteForm = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 153897) }
         assertTrue(list.articles.first { it.index == 153897 }.deleted)
         assertEquals(listOf("153897\r", "d", "y\r", "\r"), ptt.received)
@@ -490,7 +477,7 @@ class ActionsTest {
     fun deleteWithNoReactionFailsQuickly() = runBlocking {
         // 不是自己的文章：PTT 一個字都不回
         val ptt = bbs(LIST, mine = false)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val started = System.currentTimeMillis()
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 153909) }
@@ -506,7 +493,7 @@ class ActionsTest {
     fun deleteFromSearchResultsLeavesTheSearchAndFindsTheArticleByAid() = runBlocking {
         // pttbbs 在搜尋模式不給刪：讀文章代碼、退出搜尋、在整個列表用 # 跳過去再刪
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val search = ArticleSearch(SearchKind.AUTHOR, "chanifa")
         val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 1, search) }
         assertTrue(list.articles.first { it.index == 153897 }.deleted)
@@ -516,7 +503,7 @@ class ActionsTest {
     @Test
     fun aSlowedAidSearchStillJumpsToTheArticle() = runBlocking {
         val ptt = bbs(LIST, aidAlert = "限速中")
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 1, ArticleSearch(SearchKind.AUTHOR, "chanifa")) }
         assertTrue(list.articles.first { it.index == 153897 }.deleted)
         assertEquals(listOf("a", "chanifa\r", "Q", "\r", Keys.LEFT, "#", "1f2-Ab_9\r", "\r", "d", "y\r"), ptt.received)
@@ -525,7 +512,7 @@ class ActionsTest {
     @Test
     fun aRefusedAidSearchSaysWhy() = runBlocking {
         val ptt = bbs(LIST, aidAlert = "未搜尋")
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.editTitle("MobileComm", 1, "新標題", ArticleSearch(SearchKind.AUTHOR, "chanifa")) }
             fail("被拒絕不該成功")
@@ -538,7 +525,7 @@ class ActionsTest {
     @Test
     fun anArticleGoneFromTheBoardIsReported() = runBlocking {
         val ptt = bbs(LIST, aidGone = true)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.editTitle("MobileComm", 1, "新標題", ArticleSearch(SearchKind.AUTHOR, "chanifa")) }
             fail("找不到那篇不該成功")
@@ -551,7 +538,7 @@ class ActionsTest {
     @Test
     fun editTitleClearsTheOldOneAndConfirms() = runBlocking {
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.editTitle("MobileComm", 153909, "[問題] 新標題") }
         assertEquals("[問題] 新標題", list.articles.first { it.index == 153909 }.title)
         assertEquals(listOf("T", Keys.ctrl('Y') + "[問題] 新標題\r", "y\r"), ptt.received)
@@ -560,7 +547,7 @@ class ActionsTest {
     @Test
     fun editTitleThatCostsMoneyIsDeclined() = runBlocking {
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) { session.editTitle("MobileComm", 153909, "要錢") }
             fail("要扣稿費不該答 y")
@@ -573,7 +560,7 @@ class ActionsTest {
     @Test
     fun editArticleDeletesTheOldBodyAndTypesTheNewOne() = runBlocking {
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.editArticle("MobileComm", 153909, oldBody = OLD_BODY, newBody = "新的第一行\n新的第二行")
         }
@@ -594,7 +581,7 @@ class ActionsTest {
     @Test
     fun editArticleGivesUpWhenTheFileDoesNotMatch() = runBlocking {
         val ptt = bbs(LIST)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) {
                 // 以為本文只有一列：刪一列之後游標停的不是「--」，要放棄
@@ -611,7 +598,7 @@ class ActionsTest {
     @Test
     fun editArticleInsertsRepliesUnderTheirPushes() = runBlocking {
         val ptt = bbs(LIST, file = FILE_WITH_PUSHES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.editArticle(
                 "MobileComm", 153909, oldBody = OLD_BODY, newBody = OLD_BODY.joinToString("\n"),
@@ -644,7 +631,7 @@ class ActionsTest {
         // App 讀完之後又多了兩則推文：從檔尾數會差兩行，照畫面上的字找回來
         val newer = FILE_WITH_PUSHES + listOf(editorPush(PUSHES + 1), editorPush(PUSHES + 2))
         val ptt = bbs(LIST, file = newer)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.editArticle(
                 "MobileComm", 153909, oldBody = OLD_BODY, newBody = "新的本文",
@@ -660,7 +647,7 @@ class ActionsTest {
     @Test
     fun editArticleGivesUpWhenThePushIsNotThere() = runBlocking {
         val ptt = bbs(LIST, file = FILE_WITH_PUSHES)
-        val session = connect(ptt)
+        val session = connections.connect(ptt)
         try {
             withTimeout(TEST_TIMEOUT_MS) {
                 session.editArticle(
@@ -693,14 +680,6 @@ class ActionsTest {
 
     /** 第 [n] 則推文下面的回應（[PushReply]）：照 App 的算法，從文章最後一行（最後一則推文）往回數。 */
     private fun reply(n: Int, text: String) = PushReply(fromEnd = PUSHES - n, push = viewPush(n), text = text)
-
-    private suspend fun connect(ptt: FakePtt): Session {
-        fakes += ptt.start()
-        val session = Session(WebSocketTransport(client, url = ptt.url), scope)
-        sessions += session
-        session.connect()
-        return session
-    }
 
     /**
      * 假 PTT：我的最愛（a 增加、s 找板名、y 全部看板、/ 關鍵字）、MobileComm 列表（d 刪、T 改標題、E 編輯）、文章（X 推文）。
