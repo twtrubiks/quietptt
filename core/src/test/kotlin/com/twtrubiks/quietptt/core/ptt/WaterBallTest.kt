@@ -57,7 +57,7 @@ class WaterBallTest {
     @Test
     fun aBallFromAnAngelIsNotAnsweredHere() = runBlocking {
         // 「★」後面不是代號：一個鍵都不按
-        val ptt = bbs(lastFrom = "熱心小天使")
+        val ptt = bbs()
         val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
         assertEquals(WaterBallResult.ANGEL, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("熱心小天使", "安安") })
@@ -73,18 +73,6 @@ class WaterBallTest {
         receiveBall(session, ptt, ballBytes("friend1", "請問", color = 37))
         assertEquals(WaterBallResult.ANGEL, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
         assertEquals(emptyList<String>(), ptt.received)
-    }
-
-    @Test
-    fun ctrlRThatAsksAsAnAngelIsCancelled() = runBlocking {
-        // 沒認出是小主人的（這裡畫成黃字）：Ctrl-R 問的是「回答小主人: 」，Ctrl-C 取消，不走名單
-        val ptt = bbs(lastFrom = "friend1", replyPrompt = "回答小主人: ")
-        val session = connections.connect(ptt)
-        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
-        receiveBall(session, ptt, ballBytes("friend1", "請問"))
-        assertEquals(WaterBallResult.ANGEL, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
-        assertEquals(listOf(Keys.ctrl('R'), Keys.ctrl('C')), ptt.received)
-        assertTrue("${session.page}", session.page is Page.MainMenu)
     }
 
     @Test
@@ -213,28 +201,11 @@ class WaterBallTest {
 
     @Test
     fun someoneNotOnTheListIsAnsweredWithCtrlR() = runBlocking {
-        // 隱身的 ghost 名單上找不到，但最後一顆水球是他丟的：Ctrl-R 回他；PTT 重畫的那顆不算新的
-        val ptt = bbs(lastFrom = "ghost")
+        // 隱身的 ghost 名單上找不到，但訊息視窗裡有他那頁（他丟過水球來）：退回主選單 Ctrl-R，在他那頁丟
+        val ptt = bbs(window = ChatWindow(listOf("ghost"), outcome = SENT_LINE))
         val session = connections.connect(ptt)
-        val balls = connections.scope.async { withTimeoutOrNull(TEST_TIMEOUT_MS) { session.waterBalls.first() } }
-        // 結果那一列馬上被 PTT 畫回來的主選單蓋掉，看不看得到都算丟出去了
-        val result = withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("ghost", "安安") }
-        assertTrue("$result", result == WaterBallResult.SENT || result == WaterBallResult.PROBABLY_SENT)
-        assertEquals(listOf("t\r", "\r", "s", "ghost\r", Keys.LEFT, Keys.LEFT, Keys.ctrl('R'), "安安\r", "y\r"), ptt.received)
-        assertTrue("${session.page}", session.page is Page.MainMenu)
-        balls.cancel()
-        assertTrue(balls.isCancelled)
-    }
-
-    @Test
-    fun theLastThrowerIsAnsweredWithCtrlRWithoutTheList() = runBlocking {
-        val ptt = bbs(lastFrom = "friend1")
-        val session = connections.connect(ptt)
-        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
-        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
-        val result = withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("Friend1", "安安") }
-        assertTrue("$result", result == WaterBallResult.SENT || result == WaterBallResult.PROBABLY_SENT)
-        assertEquals(listOf(Keys.ctrl('R'), "安安\r", "y\r"), ptt.received)
+        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("ghost", "安安") })
+        assertEquals(listOf("t\r", "\r", "s", "ghost\r", Keys.LEFT, Keys.LEFT, Keys.ctrl('R'), "安安", "\r", Keys.ctrl('C')), ptt.received)
         assertTrue("${session.page}", session.page is Page.MainMenu)
     }
 
@@ -345,23 +316,12 @@ class WaterBallTest {
     }
 
     @Test
-    fun whenCtrlRWouldAnswerSomeoneElseTheLastThrowerGoesThroughTheList() = runBlocking {
-        // 這裡看到最後一顆是 friend1 的，PTT 那邊最後一顆卻是別人的（沒記到的那顆）：Ctrl-R 不丟，走名單，名單之後不再按 Ctrl-R
-        val ptt = bbs(lastFrom = "other")
-        val session = connections.connect(ptt)
-        withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
-        receiveBall(session, ptt, ballBytes("friend1", "上一顆"))
-        assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
-        assertEquals(listOf(Keys.ctrl('R'), "安安\r", "n\r", "t\r"), ptt.received.take(4))
-        assertEquals(1, ptt.received.count { it == Keys.ctrl('R') })
-    }
-
-    @Test
-    fun ctrlRThatWouldAnswerSomeoneElseIsDeclined() = runBlocking {
-        val ptt = bbs(lastFrom = "other")
+    fun someoneNeitherOnTheListNorInTheChatWindowIsNotFound() = runBlocking {
+        // 名單上找不到 ghost，訊息視窗裡也沒有他那頁：Tab 繞一圈就離開，是找不到
+        val ptt = bbs(window = ChatWindow(listOf("other"), outcome = SENT_LINE))
         val session = connections.connect(ptt)
         assertEquals(WaterBallResult.NOT_FOUND, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("ghost", "安安") })
-        assertEquals(listOf(Keys.ctrl('R'), "安安\r", "n\r"), ptt.received.takeLast(3))
+        assertEquals(listOf(Keys.ctrl('R'), Keys.TAB, Keys.TAB, Keys.ctrl('C')), ptt.received.takeLast(4))
         assertTrue("${session.page}", session.page is Page.MainMenu)
     }
 
@@ -398,15 +358,6 @@ class WaterBallTest {
         assertEquals(listOf("w", "n\r", Keys.LEFT, Keys.LEFT), ptt.received.takeLast(4))
         assertFalse(ptt.received.any { it.contains("安安") })
         assertTrue("${session.page}", session.page is Page.MainMenu)
-    }
-
-    @Test
-    fun theOffMarkOfAnOlderMbbsdIsNotEvenAsked() = runBlocking {
-        // someone 的記號是還沒換新的 mbbsd 畫的「W」：讀成關閉，一樣不按
-        val ptt = bbs()
-        val session = connections.connect(ptt)
-        assertEquals(WaterBallResult.REJECTED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("someone", "安安") })
-        assertEquals(listOf("t\r", "\r", Keys.LEFT, Keys.LEFT), ptt.received)
     }
 
     @Test
@@ -504,15 +455,6 @@ class WaterBallTest {
         assertEquals(WaterBallResult.NOT_DELIVERED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
     }
 
-    @Test
-    fun anOlderPttWithoutTheChatWindowStaysProbablySent() = runBlocking {
-        // Ctrl-R 開的是舊版的「訊息傳過去: 」：看不到紀錄，Ctrl-C 取消，還是「PTT 沒有回報結果」
-        val ptt = bbs(result = null, lastFrom = "other")
-        val session = connections.connect(ptt)
-        assertEquals(WaterBallResult.PROBABLY_SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
-        assertEquals(listOf(Keys.ctrl('R'), Keys.ctrl('C')), ptt.received.takeLast(2))
-    }
-
     /** 等假的 PTT 收到 [count] 個 frame（[Session.send] 寫出去就回來了，對方還沒收到），再多等一下看有沒有多送。 */
     private suspend fun awaitReceived(ptt: FakePtt, count: Int) {
         withTimeout(TEST_TIMEOUT_MS) { while (ptt.received.size < count) delay(10) }
@@ -548,15 +490,13 @@ class WaterBallTest {
     }
 
     /**
-     * [result] 是答 y 之後最下面一列的字（null：名單直接重畫，什麼都沒說）。[lastFrom] 是最後丟水球來的人（主選單的 Ctrl-R 回他，第 0 列問 [replyPrompt]，Ctrl-C 取消；null：沒收過）。
-     * 有 [window] 的話主選單的 Ctrl-R 開的是訊息視窗（[ChatWindow]）。
+     * [result] 是答 y 之後最下面一列的字（null：名單直接重畫，什麼都沒說）。
+     * 有 [window] 的話主選單的 Ctrl-R 開的是訊息視窗（[ChatWindow]）；沒有就是沒反應（這次連線一則水球紀錄都沒有）。
      * 名單上 MySelf（第 [ME_ROW] 列）的呼叫器是 [others]；丟得到的是 friend1 和 MySelf。[myPagerOff]：自己的呼叫器是關閉，按 `w` 先問要不要打開。
      */
     private fun bbs(
         result: String? = "訊息砸過去了! *^o^*",
         others: PagerMode = PagerMode.ON,
-        lastFrom: String? = null,
-        replyPrompt: String = "訊息傳過去: ",
         window: ChatWindow? = null,
         myPagerOff: Boolean = false,
     ): FakePtt {
@@ -599,13 +539,13 @@ class WaterBallTest {
                 at == "anykey" && input == "\r" -> "list" to list()
                 at == "list" && input == Keys.LEFT -> "talk" to QueryUserTest.TALK_MENU
                 at == "talk" && input == Keys.LEFT -> "main" to MAIN_MENU
-                // 訊息視窗：Tab 換頁、friend1 那頁打內容 Enter 送出、Ctrl-C 離開
+                // 訊息視窗：Tab 換頁、對象的那頁（小主人的除外）打內容 Enter 送出、Ctrl-C 離開
                 at == "main" && input == Keys.ctrl('R') && window != null -> "window" to window.screen()
                 at == "window" && input == Keys.TAB -> {
                     window!!.tab = (window.tab + 1) % (window.peers.size + 1)
                     "window" to window.screen()
                 }
-                at == "window" && input == "安安" && window!!.peer == "friend1" -> {
+                at == "window" && input == "安安" && window!!.peer?.startsWith("★") == false -> {
                     window.input = input
                     "window" to window.screen()
                 }
@@ -622,22 +562,11 @@ class WaterBallTest {
                     null
                 }
                 at == "window" && input == Keys.ctrl('C') -> "main" to MAIN_MENU
-                // Ctrl-R：最下面一列再畫一次 [lastFrom] 的水球，第 0 列問內容（沒收過水球就沒反應）
-                at == "main" && input == Keys.ctrl('R') && lastFrom != null -> "reply" to replaceRow(MAIN_MENU, 0, replyPrompt)
-                at == "reply" && input == Keys.ctrl('C') -> "main" to MAIN_MENU
-                at == "reply" && input == "安安\r" -> "replyConfirm" to replaceRow(MAIN_MENU, 0, "丟$lastFrom: 安安 [Y/n]: ")
-                at == "replyConfirm" && input == "y\r" -> {
-                    // 結果畫在最下面一列，接著把原來的畫面畫回來（`scr_restore`）
-                    show(replaceRow(MAIN_MENU, 23, result ?: ""))
-                    "main" to MAIN_MENU
-                }
-                at == "replyConfirm" && input == "n\r" -> "main" to MAIN_MENU
                 else -> null
             }
             if (next != null) {
                 at = next.first
                 show(next.second)
-                if (at == "reply") sendRaw(ballBytes(lastFrom!!, "上一顆"))
             }
         }
     }

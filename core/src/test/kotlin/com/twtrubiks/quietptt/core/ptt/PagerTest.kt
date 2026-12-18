@@ -38,13 +38,9 @@ class PagerTest {
         for (mode in PagerMode.entries) {
             assertEquals(mode, ScreenParser.pagerOf(Screen.of(userList(mode)), "MySelf"))
         }
-        // 還沒換新的 mbbsd 畫的「-」「W」（存的值 2、3）：pttbbs 讀成關閉，這裡也是
-        for (mark in listOf('-', 'W')) {
-            assertEquals("$mark", PagerMode.OFF, ScreenParser.pagerOf(Screen.of(userList(PagerMode.ON, mark = mark)), "MySelf"))
-        }
         // 別人的記號不算；不分大小寫；名單上沒有的人、只是代號開頭一樣的人、暱稱裡寫了代號的都不算
         val screen = Screen.of(userList(PagerMode.ON))
-        assertEquals(PagerMode.OFF, ScreenParser.pagerOf(screen, "someone"))
+        assertEquals(PagerMode.ON, ScreenParser.pagerOf(screen, "someone"))
         assertEquals(PagerMode.FRIENDS, ScreenParser.pagerOf(screen, "friend1"))
         assertNull(ScreenParser.pagerOf(screen, "nobody"))
         assertNull(ScreenParser.pagerOf(screen, "mysel"))
@@ -69,15 +65,6 @@ class PagerTest {
         assertEquals(PagerMode.OFF, withTimeout(TEST_TIMEOUT_MS) { session.setPager(PagerMode.OFF) })
         assertEquals(listOf("t\r", "\r", "p", "p", Keys.LEFT, Keys.LEFT), ptt.received.drop(LOGIN_KEYS))
         assertTrue("${session.page}", session.page is Page.MainMenu)
-    }
-
-    @Test
-    fun anOlderMbbsdThatCyclesFiveModesStillGetsThere() = runBlocking {
-        // 還沒換新的 mbbsd：關閉 → 打開 → 「-」 → 「W」 → 好友，從關閉切到好友按四次（中間的「-」「W」讀成關閉，不停）
-        val ptt = bbs(PagerMode.OFF, cycle = OLD_CYCLE)
-        val session = login(ptt)
-        assertEquals(PagerMode.FRIENDS, withTimeout(TEST_TIMEOUT_MS) { session.setPager(PagerMode.FRIENDS) })
-        assertEquals(listOf("t\r", "\r", "p", "p", "p", "p", Keys.LEFT, Keys.LEFT), ptt.received.drop(LOGIN_KEYS))
     }
 
     @Test
@@ -112,9 +99,9 @@ class PagerTest {
 
     /**
      * [start] 是一開始的呼叫器；[visible] 是 false 時自己不在名單的第一頁，要搜尋才看得到；[friendsOnly] 是一開始只列好友。
-     * 按 `p` 照 [cycle] 換自己的記號。
+     * 按 `p` 照 [CYCLE] 換自己的記號。
      */
-    private fun bbs(start: PagerMode, visible: Boolean = true, friendsOnly: Boolean = false, cycle: List<Char> = CYCLE): FakePtt {
+    private fun bbs(start: PagerMode, visible: Boolean = true, friendsOnly: Boolean = false): FakePtt {
         var at = "login"
         var mark = start.mark
         var shown = visible
@@ -128,7 +115,7 @@ class PagerTest {
                 at == "main" && input == "t\r" -> "talk" to QueryUserTest.TALK_MENU
                 at == "talk" && input == "\r" -> "list" to list()
                 at == "list" && input == "p" -> {
-                    mark = cycle[(cycle.indexOf(mark) + 1) % cycle.size]
+                    mark = CYCLE[(CYCLE.indexOf(mark) + 1) % CYCLE.size]
                     "list" to list()
                 }
                 at == "list" && input == "f" -> {
@@ -166,19 +153,16 @@ class PagerTest {
         /** 按 `p` 輪的記號（pttbbs `chat_toggle_mode` 的 `WMSG_NEXT`）：打開 → 好友 → 關閉。 */
         val CYCLE = listOf(' ', 'f', '*')
 
-        /** 還沒換新的 mbbsd 按 `p` 輪的記號（存的值 0～4 照順序、`pagerchar`「* -Wf」）：關閉 → 打開 → 「-」 → 「W」 → 好友。 */
-        val OLD_CYCLE = listOf('*', ' ', '-', 'W', 'f')
-
         /**
          * 使用者名單（pttbbs `userlist_renderer`）：一列是序號 7 格、空一格、呼叫器記號、隱身記號、代號 13 格、暱稱…。
          * 自己（MySelf）的記號是 [mark]（[mode] 的）；[showMe] 是 false 時自己不在這一頁。
-         * someone 的記號是還沒換新的 mbbsd 畫的「W」（讀成關閉），other 是關閉。
+         * someone 是打開，friend1 是好友，other 是關閉。
          */
         fun userList(mode: PagerMode, friendsOnly: Boolean = false, showMe: Boolean = true, mark: Char = mode.mark): String {
             fun row(number: Int, mark: Char, id: String, nick: String) =
                 "%7d %c %-13s%-17s%-17s%-13s".format(number, mark, id, nick, "1.2.3.4", "閱讀文章")
             val rows = listOfNotNull(
-                row(1, 'W', "someone", "小明"),
+                row(1, ' ', "someone", "小明"),
                 row(2, ' ', "MySelfish", "不是我"),
                 if (showMe) row(3, mark, "MySelf", "我") else null,
                 row(4, 'f', "friend1", "fan of fan"),
