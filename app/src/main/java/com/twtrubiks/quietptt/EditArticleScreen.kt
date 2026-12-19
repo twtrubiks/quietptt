@@ -63,7 +63,14 @@ import com.twtrubiks.quietptt.core.ptt.pushAnchors
 @Composable
 fun EditArticleScreen(session: Session, board: String, index: Int, search: ArticleSearch?, onDone: () -> Unit, onTerminal: () -> Unit, onBack: () -> Unit) {
     var article by remember(session, board, index) { mutableStateOf<ArticleText?>(null) }
-    val navigation = rememberNavigation(session, "edit-$board-$index-${search?.kind}-${search?.query}") {
+    // 存檔途中頁面重建（轉螢幕、切到別的 App 被收掉）也是同一份：存好了照樣回文章，還在存照樣轉圈；
+    // 這時不去讀文章（存完會回文章；出錯才讀）。不然重建的那一頁看起來像還沒存，再按一次回應會插兩次
+    val saving = rememberPending { Action() }
+    val navigation = rememberNavigation(
+        session,
+        "edit-$board-$index-${search?.kind}-${search?.query}",
+        enabled = article != null || !saving.active && !saving.done,
+    ) {
         var text = ArticleText.EMPTY + openArticle(board, ArticleRef.Numbered(index), search)
         while (!text.complete) text += nextArticlePage(board, ArticleRef.Numbered(index), search)
         article = text
@@ -84,7 +91,6 @@ fun EditArticleScreen(session: Session, board: String, index: Int, search: Artic
     var highlighted by rememberSaveable(board, index) { mutableStateOf<String?>(null) }
     // 第幾則推文下面要插的回應（開著輸入框的都在裡面，還沒打字的是空字串）
     var replies by rememberSaveable(board, index) { mutableStateOf(HashMap<Int, String>()) }
-    val saving = remember(session, board, index) { Action() }
     val container = LocalContext.current.container
     // 第一次讀到原文才填進輸入框（轉螢幕回來不要把改到一半的蓋掉）
     LaunchedEffect(original) { if (body == null && original != null) body = original.joinToString("\n") }
@@ -106,7 +112,6 @@ fun EditArticleScreen(session: Session, board: String, index: Int, search: Artic
         }
         val text = body
         when {
-            text == null || navigation.error != null -> WaitingForPage("正在讀整篇文章…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
             saving.active -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,
@@ -116,6 +121,7 @@ fun EditArticleScreen(session: Session, board: String, index: Int, search: Artic
                 Spacer(Modifier.height(12.dp))
                 Text("正在存檔…請不要離開")
             }
+            text == null || navigation.error != null -> WaitingForPage("正在讀整篇文章…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
             else -> {
                 val colors = pushColors()
                 val images = remember(session, board, index) { OpenedImages() }

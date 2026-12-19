@@ -79,7 +79,8 @@ fun ReplyPostScreen(
     var quote by rememberSaveable { mutableStateOf(true) }
     var signatureOpen by rememberSaveable { mutableStateOf(false) }
     var confirmOpen by rememberSaveable { mutableStateOf(false) }
-    val sending = remember(session, board, index) { ReplySending() }
+    // 送出途中頁面重建（轉螢幕、切到別的 App 被收掉）也是同一份：送好了照樣回文章，還在送照樣轉圈
+    val sending = rememberPending { Sending() }
 
     // 標題沒改就交給 PTT（「採用原標題」答 y），不檢查長度
     val titleChanged = newTitle.trim() != defaultTitle
@@ -213,15 +214,6 @@ fun ReplyPostScreen(
 }
 
 /** 送出中的狀態：離開這一頁也要留著，所以不放在 composable 的區域變數。 */
-private class ReplySending {
-    var active by mutableStateOf(false)
-    var done by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
-
-    /** 已經存檔了才出錯（[PostUnconfirmedException]）：可能發出去了，不給重試。 */
-    var unconfirmed by mutableStateOf(false)
-}
-
 /**
  * 改過的回文標題不能送的原因；可以就是 null。pttbbs `do_reply_title` 的「新標題：」最多 [REPLY_TITLE_BYTES] 個 byte
  * （`TTLEN` 減結尾，中文字算 2）。

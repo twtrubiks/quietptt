@@ -14,6 +14,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -273,16 +274,21 @@ fun QuietPttApp() {
     fun push(route: Route) {
         stack = stack + route
     }
+    /** [route] 從 stack 拿掉了：它記的狀態（rememberSaveable）與送到一半的事（[PendingSends]）一起忘掉，下次進同一頁從頭來。 */
+    fun forget(route: Route) {
+        holder.removeState(route.key)
+        container.pending.forget(route.key)
+    }
     fun pop() {
         val top = stack.last()
         stack = stack.dropLast(1).ifEmpty { listOf(Route.Favorites) }
-        holder.removeState(top.key)
+        forget(top)
     }
     /** 最上面那頁換成 [route]（在搜尋結果裡再搜一次：不疊一層）。 */
     fun replace(route: Route) {
         val top = stack.last()
         stack = stack.dropLast(1) + route
-        holder.removeState(top.key)
+        forget(top)
     }
     /**
      * 文章頁的「尋找同作者文章」：文章這層換成搜尋結果 [route]。文章底下已經是搜尋結果的話一起換掉
@@ -291,7 +297,7 @@ fun QuietPttApp() {
     fun searchFromArticle(route: Route.Search) {
         val removed = stack.takeLast(if (stack.getOrNull(stack.size - 2) is Route.Search) 2 else 1)
         stack = stack.dropLast(removed.size) + route
-        removed.forEach { holder.removeState(it.key) }
+        removed.forEach(::forget)
     }
     /** 進跟 [peer] 的水球對話（提醒的「回覆」、查詢網友的「丟水球」）：已經在那一頁就不疊。 */
     fun openWaterBall(peer: String) {
@@ -308,7 +314,7 @@ fun QuietPttApp() {
     }
     /** 「你有新信件」的「看信」：回首頁（stack 只留首頁），切到私人信件分頁。 */
     fun openMail() {
-        stack.drop(1).forEach { holder.removeState(it.key) }
+        stack.drop(1).forEach(::forget)
         stack = listOf(Route.Favorites)
         openMailTab = true
     }
@@ -348,7 +354,7 @@ fun QuietPttApp() {
                                 if (!keepStack) {
                                     // 拿掉的頁面記的狀態一起清掉（跟 [pop] 一樣）：不然之後再進同一頁會拿回上一條連線的狀態，
                                     // 例如終端畫面按過「開始操作」，換了連線再進來就不是唯讀
-                                    stack.drop(1).forEach { holder.removeState(it.key) }
+                                    stack.drop(1).forEach(::forget)
                                     stack = listOf(Route.Favorites)
                                 }
                             }
@@ -384,27 +390,29 @@ fun QuietPttApp() {
                             onBack = { backGuard.value?.invoke() ?: pop() },
                         ) {
                             holder.SaveableStateProvider(route.key) {
-                                OnlineScreens(
-                                    session = session,
-                                    account = online.account,
-                                    signedAs = signedAs,
-                                    page = page,
-                                    route = route,
-                                    onPush = ::push,
-                                    onWaterBall = ::openWaterBall,
-                                    onReplace = ::replace,
-                                    onSearchFromArticle = ::searchFromArticle,
-                                    onPop = ::pop,
-                                    onSettings = { settingsOpen = true },
-                                    onSwitchAccount = {
-                                        switching = true
-                                        container.connection.logout()
-                                    },
-                                    onLogout = container.connection::logout,
-                                    openMailTab = openMailTab,
-                                    onMailTabOpened = { openMailTab = false },
-                                    onTabSettled = { homeTab = it },
-                                )
+                                CompositionLocalProvider(LocalRouteKey provides route.key) {
+                                    OnlineScreens(
+                                        session = session,
+                                        account = online.account,
+                                        signedAs = signedAs,
+                                        page = page,
+                                        route = route,
+                                        onPush = ::push,
+                                        onWaterBall = ::openWaterBall,
+                                        onReplace = ::replace,
+                                        onSearchFromArticle = ::searchFromArticle,
+                                        onPop = ::pop,
+                                        onSettings = { settingsOpen = true },
+                                        onSwitchAccount = {
+                                            switching = true
+                                            container.connection.logout()
+                                        },
+                                        onLogout = container.connection::logout,
+                                        openMailTab = openMailTab,
+                                        onMailTabOpened = { openMailTab = false },
+                                        onTabSettled = { homeTab = it },
+                                    )
+                                }
                             }
                         }
                     }

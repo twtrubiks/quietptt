@@ -63,7 +63,12 @@ import kotlinx.coroutines.launch
 fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: () -> Unit, onBack: () -> Unit, signedAs: String? = null) {
     val container = LocalContext.current.container
     var options by remember(session, board) { mutableStateOf<PostOptions?>(null) }
-    val navigation = rememberNavigation(session, "post-$board") { options = postOptions(board) }
+    // 送出途中頁面重建（轉螢幕、切到別的 App 被收掉）也是同一份：送好了照樣回看板，還在送照樣轉圈
+    val sending = rememberPending { Sending() }
+    // 重建回來時還在送或已經送好：不去讀分類（送完會回看板；出錯才讀，讓人改了再送）
+    val navigation = rememberNavigation(session, "post-$board", enabled = options != null || !sending.active && !sending.done) {
+        options = postOptions(board)
+    }
     // -1 是「不選」
     var category by rememberSaveable(board) { mutableIntStateOf(-1) }
     var title by rememberSaveable(board) { mutableStateOf("") }
@@ -81,7 +86,6 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
     var draft by remember(board) { mutableStateOf(container.drafts.get(board)) }
     var restoreAsked by rememberSaveable(board) { mutableStateOf(false) }
     var leaveOpen by rememberSaveable { mutableStateOf(false) }
-    val sending = remember(session, board) { Sending() }
 
     val categories = options?.categories ?: emptyList()
     val categoryName = categories.getOrNull(category)
@@ -133,8 +137,6 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
             TerminalButton(onTerminal)
         }
         when {
-            options == null || navigation.error != null ->
-                WaitingForPage("正在讀 $board 的發文分類…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
             sending.active -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,
@@ -144,6 +146,8 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
                 Spacer(Modifier.height(12.dp))
                 Text("正在發表文章…請不要離開")
             }
+            options == null || navigation.error != null ->
+                WaitingForPage("正在讀 $board 的發文分類…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck)
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 sending.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("post_error"))
@@ -319,16 +323,6 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
             dismissButton = { TextButton(onClick = { confirmOpen = false }) { Text("取消") } },
         )
     }
-}
-
-/** 送出中的狀態：離開這一頁也要留著，所以不放在 composable 的區域變數。 */
-private class Sending {
-    var active by mutableStateOf(false)
-    var done by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
-
-    /** 已經存檔了才出錯（[PostUnconfirmedException]）：可能發出去了，只給「回看板確認」。 */
-    var unconfirmed by mutableStateOf(false)
 }
 
 /** 單選的對話框（BePTT 的分類與簽名檔都是這種清單）；寫信頁的簽名檔也用。 */

@@ -97,6 +97,9 @@ class AppContainer(context: Context) {
     /** 發文的草稿（一個看板一份），另一份 SharedPreferences（不備份、不隨換機傳輸）。第一次開發文頁才讀。 */
     val drafts by lazy { PostDrafts(context.getSharedPreferences("drafts", Context.MODE_PRIVATE)) }
 
+    /** 發文、回文、寫信、編輯文章送到哪了，一頁一份、只在記憶體（[PendingSends]：送出途中頁面重建也接得上）。 */
+    val pending = PendingSends()
+
     /** 看板上次列過的文章，只在記憶體（再進同一個板先列這份，見 [BoardScreen]）。第一次進板才建。 */
     val boardLists by lazy { BoardLists() }
 
