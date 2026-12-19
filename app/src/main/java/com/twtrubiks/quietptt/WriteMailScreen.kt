@@ -78,7 +78,8 @@ fun WriteMailScreen(
     var backup by rememberSaveable { mutableStateOf(false) }
     var signatureOpen by rememberSaveable { mutableStateOf(false) }
     var confirmOpen by rememberSaveable { mutableStateOf(false) }
-    val sending = remember(session, reply) { MailSending() }
+    // 送出途中頁面重建（轉螢幕、切到別的 App 被收掉）也是同一份：寄好了照樣回上一頁，還在寄照樣轉圈
+    val sending = rememberPending { Sending() }
 
     val recipient = reply?.author ?: to.trim()
     val toProblem = if (reply == null) recipientProblem(to) else null
@@ -228,15 +229,6 @@ fun WriteMailScreen(
 }
 
 /** 送出中的狀態：離開這一頁也要留著，所以不放在 composable 的區域變數。 */
-private class MailSending {
-    var active by mutableStateOf(false)
-    var done by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
-
-    /** 已經存檔了才出錯（[MailUnconfirmedException]）：可能寄出去了，不給重試。 */
-    var unconfirmed by mutableStateOf(false)
-}
-
 /** 一列：勾選框加說明，點字也能切（回文頁也用）。 */
 @Composable
 internal fun CheckRow(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
