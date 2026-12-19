@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,9 @@ import kotlinx.coroutines.launch
  * 發好了 toast、回文章（[onDone]）。失敗顯示原因、「重試」、「切到終端畫面」；存檔之後才出錯（[PostUnconfirmedException]）可能已經發出去了，
  * 只給「回上一頁」（回看板就看得到有沒有發出去）。
  * 記了兩組以上帳號時，標題下面一行「以 代號 回文」（[signedAs]）。
+ *
+ * 草稿（[ReplyDrafts]，一篇文章一份）同發文頁：打了東西還沒送就要走，先問「要保留這份草稿嗎？」（取消／捨棄草稿／保留草稿）；
+ * 進來時這一篇有草稿就問「是否要恢復暫存內容」（刪除暫存／好）。回出去了就刪掉。
  */
 @Composable
 fun ReplyPostScreen(
@@ -79,6 +83,11 @@ fun ReplyPostScreen(
     var quote by rememberSaveable { mutableStateOf(true) }
     var signatureOpen by rememberSaveable { mutableStateOf(false) }
     var confirmOpen by rememberSaveable { mutableStateOf(false) }
+    // 這一篇存著的草稿：進來問一次要不要恢復（問過就不再問，轉螢幕也是）
+    val drafts = container.replyDrafts
+    var draft by remember(board, author, title) { mutableStateOf(drafts.get(board, author, title)) }
+    var restoreAsked by rememberSaveable { mutableStateOf(false) }
+    var leaveOpen by rememberSaveable { mutableStateOf(false) }
     // 送出途中頁面重建（轉螢幕、切到別的 App 被收掉）也是同一份：送好了照樣回文章，還在送照樣轉圈
     val sending = rememberPending { Sending() }
 
@@ -97,6 +106,7 @@ fun ReplyPostScreen(
             try {
                 session.replyPost(board, index, original, reply, search)
                 container.boardLists.wrote(board)
+                drafts.remove(board, author, title)
                 context.toast("回文發好了")
                 sending.done = true
             } catch (e: CancellationException) {
@@ -116,8 +126,20 @@ fun ReplyPostScreen(
     LaunchedEffect(sending.done) { if (sending.done) onDone() }
     BackHandler(enabled = sending.active) {}
 
+    // 打了東西還沒送就要走（返回鍵、左上角、「取消」、橫著滑）：先問要不要保留草稿。標題是預填的，沒改過不算
+    val guarded = !sending.active && !sending.done && worthKeeping(if (titleChanged) newTitle else "", body, container.bodyTemplate.value)
+    fun leave() {
+        if (guarded) leaveOpen = true else onBack()
+    }
+    BackHandler(enabled = guarded) { leaveOpen = true }
+    val backGuard = LocalBackGuard.current
+    DisposableEffect(guarded) {
+        backGuard.value = if (guarded) ({ leaveOpen = true }) else null
+        onDispose { backGuard.value = null }
+    }
+
     Column(Modifier.fillMaxSize()) {
-        AppBar("回文", onBack = if (sending.active) null else onBack, subtitle = signedAs?.let { "以 $it 回文" }) {
+        AppBar("回文", onBack = if (sending.active) null else ::leave, subtitle = signedAs?.let { "以 $it 回文" }) {
             TerminalButton(onTerminal)
         }
         if (sending.active) {
@@ -171,7 +193,7 @@ fun ReplyPostScreen(
             CheckRow(sentFromLabel(container.footerText.value), container.sentFrom.value, "reply_sent_from", container.sentFrom::set)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onBack) { Text("取消") }
+                TextButton(onClick = ::leave) { Text("取消") }
                 TextButton(
                     onClick = { confirmOpen = true },
                     enabled = problem == null && !sending.unconfirmed,
@@ -181,6 +203,39 @@ fun ReplyPostScreen(
         }
     }
 
+    val saved = draft
+    if (saved != null && !restoreAsked && !sending.active && !sending.done) {
+        RestoreDraftDialog(
+            preview = saved.preview,
+            onRestore = {
+                newTitle = saved.title.ifBlank { defaultTitle }
+                bodyField = TextFieldValue(saved.body, TextRange(saved.body.length))
+                restoreAsked = true
+            },
+            onDelete = {
+                drafts.remove(board, author, title)
+                draft = null
+                restoreAsked = true
+            },
+            // 點外面、返回鍵：這次不載入，草稿留著
+            onDismiss = { restoreAsked = true },
+        )
+    }
+    if (leaveOpen) {
+        KeepDraftDialog(
+            onCancel = { leaveOpen = false },
+            onDiscard = {
+                drafts.remove(board, author, title)
+                leaveOpen = false
+                onBack()
+            },
+            onKeep = {
+                drafts.save(board, author, title, ReplyDraft(newTitle.trim(), body))
+                leaveOpen = false
+                onBack()
+            },
+        )
+    }
     if (signatureOpen) {
         ChoiceDialog(
             title = "簽名檔",
