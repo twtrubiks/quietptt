@@ -204,59 +204,35 @@ fun PostScreen(session: Session, board: String, onDone: () -> Unit, onTerminal: 
 
     val saved = draft
     if (saved != null && !restoreAsked && options != null && navigation.error == null && !sending.active && !sending.done) {
-        AlertDialog(
+        RestoreDraftDialog(
+            preview = saved.preview,
+            onRestore = {
+                title = saved.title
+                bodyField = TextFieldValue(saved.body, TextRange(saved.body.length))
+                restoreAsked = true
+            },
+            onDelete = {
+                container.drafts.remove(board)
+                draft = null
+                restoreAsked = true
+            },
             // 點外面、返回鍵：這次不載入，草稿留著
-            onDismissRequest = { restoreAsked = true },
-            title = { Text("恢復內容") },
-            text = { Text("是否要恢復暫存內容「${saved.preview}」？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        title = saved.title
-                        bodyField = TextFieldValue(saved.body, TextRange(saved.body.length))
-                        restoreAsked = true
-                    },
-                    modifier = Modifier.testTag("draft_restore"),
-                ) { Text("好") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        container.drafts.remove(board)
-                        draft = null
-                        restoreAsked = true
-                    },
-                    modifier = Modifier.testTag("draft_delete"),
-                ) { Text("刪除暫存") }
-            },
+            onDismiss = { restoreAsked = true },
         )
     }
     if (leaveOpen) {
-        AlertDialog(
-            onDismissRequest = { leaveOpen = false },
-            title = { Text("離開") },
-            text = { Text("要保留這份草稿嗎？下次打開時可以繼續編輯。") },
-            confirmButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            container.drafts.remove(board)
-                            leaveOpen = false
-                            onBack()
-                        },
-                        modifier = Modifier.testTag("draft_discard"),
-                    ) { Text("捨棄草稿") }
-                    TextButton(
-                        onClick = {
-                            container.drafts.save(board, PostDraft(title.trim(), body))
-                            leaveOpen = false
-                            onBack()
-                        },
-                        modifier = Modifier.testTag("draft_keep"),
-                    ) { Text("保留草稿") }
-                }
+        KeepDraftDialog(
+            onCancel = { leaveOpen = false },
+            onDiscard = {
+                container.drafts.remove(board)
+                leaveOpen = false
+                onBack()
             },
-            dismissButton = { TextButton(onClick = { leaveOpen = false }) { Text("取消") } },
+            onKeep = {
+                container.drafts.save(board, PostDraft(title.trim(), body))
+                leaveOpen = false
+                onBack()
+            },
         )
     }
     if (categoryOpen) {
