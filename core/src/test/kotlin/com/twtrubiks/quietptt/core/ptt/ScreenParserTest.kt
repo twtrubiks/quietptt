@@ -2,6 +2,9 @@ package com.twtrubiks.quietptt.core.ptt
 
 import com.twtrubiks.quietptt.core.terminal.Attr
 import com.twtrubiks.quietptt.core.terminal.Screen
+import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
+import com.twtrubiks.quietptt.core.transport.FakePtt
+import com.twtrubiks.quietptt.core.terminal.Terminal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -349,6 +352,31 @@ class ScreenParserTest {
         assertTrue(results.articles.all { it.title.contains("問題") })
         assertEquals(67366, results.cursor)
         assertEquals(false, (ScreenParser.parse(Fixtures.screen("article-list")) as Page.ArticleList).filtered)
+    }
+
+    @Test
+    fun aListIsDoneOnlyWhenTheLastRowAndTheCursorAreThere() {
+        // 真機的畫法：由上往下，最下面一列最後，然後終端的游標回到「>」那一列
+        fun drawing(screen: String, row: Int?, col: Int = 0): Page.Drawing {
+            val terminal = Terminal()
+            terminal.feed(FakePtt.render(screen))
+            if (row != null) terminal.feed("\u001b[${row + 1};${col + 1}H".toByteArray())
+            return (ScreenParser.parse(terminal.snapshot()) as Page.ArticleList).drawing
+        }
+        val list = Fixtures.text("article-list")
+        val results = Fixtures.text("search-results")
+        val cursor = list.lines().indexOfFirst { it.startsWith(">") }
+        val last = results.lines().indexOfFirst { it.startsWith(">") }
+        assertEquals(Page.Drawing.DONE, drawing(list, cursor))
+        assertEquals(Page.Drawing.DONE, drawing(results, last))
+        // 游標還沒回到「>」；正在畫那一列
+        assertEquals(Page.Drawing.PARTIAL, drawing(list, null))
+        assertEquals(Page.Drawing.PARTIAL, drawing(list, cursor, col = 30))
+        // 標題列已經是搜尋結果，下面還是整個列表
+        assertEquals(Page.Drawing.PARTIAL, drawing(replaceRow(list, 0, results.lines()[0]), cursor))
+        assertEquals(Page.Drawing.PARTIAL, drawing(replaceRow(list, 23, ""), cursor))
+        // 最下面一列還是搜尋的提示
+        assertEquals(Page.Drawing.COVERED, drawing(replaceRow(results, 23, "搜尋作者: someone"), last))
     }
 
     @Test

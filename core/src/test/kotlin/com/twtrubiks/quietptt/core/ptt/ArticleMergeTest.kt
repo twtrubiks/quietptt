@@ -8,15 +8,70 @@ class ArticleMergeTest {
     private fun row(index: Int?, push: Int? = null, title: String = "第 $index 篇", author: String = "someone", date: String = "11/07") =
         ArticleSummary(index, null, push, date, author, title)
 
+    private fun List<ArticleSummary>?.shown() = this?.map { it.index to it.title }
+
     @Test
     fun aRowTakenOutOfTheBoardShiftsTheNumbers() {
-        // 刪文沒留「-」那列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）：後面的往前移一號，同一個序號換成別篇，記著的要整份換掉
-        val listed = listOf(row(5, author = "a"), row(6, author = "b"), row(7, author = "c"))
-        assertEquals(false, listed.sameArticlesAs(listOf(row(5, author = "a"), row(6, author = "c"))))
-        // 留著「-」那列、推文數或標題變了都還是同一篇
-        assertEquals(true, listed.sameArticlesAs(listOf(row(6, author = "-", title = "(本文已被刪除) [b]"), row(7, author = "c", push = 9, title = "改過"))))
-        // 沒有重疊的序號也算
-        assertEquals(true, listed.sameArticlesAs(listOf(row(8, author = "d"))))
+        // 刪文沒留「-」那列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）：後面的往前移一號，那頁以外的也跟著改
+        val listed = (1..9).map { row(it) }
+        val page = listOf(row(4, title = "第 4 篇"), row(5, title = "第 6 篇"), row(6, title = "第 7 篇"))
+        val expected = listOf(1, 2, 3, 4, 6, 7, 8, 9).mapIndexed { i, n -> i + 1 to "第 $n 篇" }
+        assertEquals(expected, listed.updatedWith(page).shown())
+        // 刪的那篇在這頁前面：看不出是哪一篇，這頁起照移的號數改，更早的下次讀到再對
+        val later = listOf(row(6, title = "第 7 篇"), row(7, title = "第 8 篇"), row(8, title = "第 9 篇"))
+        val rebased = listed.updatedWith(later)!!
+        assertEquals((1..8).toList(), rebased.map { it.index })
+        assertEquals(listOf("第 6 篇", "第 7 篇", "第 8 篇", "第 9 篇"), rebased.takeLast(4).map { it.title })
+    }
+
+    @Test
+    fun rowsInsertedIntoSearchResultsShiftTheNumbers() {
+        // 推文數的搜尋：中間多了一篇，後面的往後移
+        val listed = (1..6).map { row(it) }
+        val page = listOf(row(2, title = "第 2 篇"), row(3, title = "新來的"), row(4, title = "第 3 篇"))
+        assertEquals(
+            listOf(1 to "第 1 篇", 2 to "第 2 篇", 3 to "新來的", 4 to "第 3 篇", 5 to "第 4 篇", 6 to "第 5 篇", 7 to "第 6 篇"),
+            listed.updatedWith(page).shown(),
+        )
+    }
+
+    @Test
+    fun aRetitledOrDeletedRowDoesNotShiftAnything() {
+        val listed = listOf(row(5), row(6), row(7), row(8))
+        val page = listOf(row(6, author = "-", title = "(本文已被刪除) [someone]"), row(7, push = 9, title = "改過"))
+        assertEquals(listOf(5 to "第 5 篇", 6 to "(本文已被刪除) [someone]", 7 to "改過", 8 to "第 8 篇"), listed.updatedWith(page).shown())
+    }
+
+    @Test
+    fun theNewestPageDropsWhatIsNoLongerThere() {
+        // 甲乙丙丁刪了甲，同一個人同一天發的：只有標題看得出來
+        val listed = listOf("甲", "乙", "丙", "丁").mapIndexed { i, t -> row(i + 1, title = t) }
+        val fresh = listOf("乙", "丙", "丁").mapIndexed { i, t -> row(i + 1, title = t) }
+        assertEquals(listOf(1 to "乙", 2 to "丙", 3 to "丁"), listed.updatedWith(fresh, newest = true).shown())
+        // 最後一篇被刪了：前面的都沒動，只有最後那頁看得出來少了一篇
+        assertEquals(3, listed.updatedWith(listed.take(3), newest = true)!!.size)
+        assertEquals(4, listed.updatedWith(listed.take(3))!!.size)
+        // 只有置底文的那頁不算少了文章
+        assertEquals(5, listed.updatedWith(listOf(row(null)), newest = true)!!.size)
+    }
+
+    @Test
+    fun aPageThatCannotBeLinedUpIsRefused() {
+        val listed = (20..40).map { row(it) }
+        assertEquals(null, listed.updatedWith((1..10).map { row(it) }))
+        assertEquals(null, listed.updatedWith((35..45).map { row(it, title = "都不認得 $it", author = "x") }))
+        assertEquals((15..40).toList(), listed.updatedWith((15..21).map { row(it) })!!.map { it.index })
+    }
+
+    @Test
+    fun theHeaderTellsWhichRowItIs() {
+        val header = ArticleHeader("chanifa", title = "Re: [討論] s24u 綠線案例與後續", time = "Fri Nov  6 09:19:28 2026")
+        val listed = row(1, title = "R: [討論] s24u 綠線案例", author = "chanifa", date = "11/06")
+        assertEquals(true, header.matches(listed))
+        assertEquals(false, header.matches(listed.copy(date = "11/07")))
+        assertEquals(false, header.matches(listed.copy(author = "someone")))
+        assertEquals(false, header.matches(listed.copy(title = "[討論] 別篇")))
+        assertEquals(true, header.copy(time = null).matches(listed))
     }
 
     @Test

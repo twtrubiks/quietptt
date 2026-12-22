@@ -131,9 +131,33 @@ sealed interface Page {
          * 冷靜中的板那裡是「[靜]」，沒有數字，是 null。
          */
         val online: Int? = null,
+        /** 這一頁畫完了沒（[Drawing]）。 */
+        val drawing: Drawing = Drawing.DONE,
     ) : Page {
         /** 是不是 [name] 這個看板（板名不分大小寫）。 */
         fun isBoard(name: String): Boolean = board.equals(name, ignoreCase = true)
+
+        /** 游標停的那一列；在置底文上、或找不到游標是 null。 */
+        val atCursor: ArticleSummary? get() = cursor?.let { at -> articles.firstOrNull { it.index == at } }
+
+        /** 列表的尾巴（最新的文章）就在這頁：看得到置底文，或最下面那列是空的。剛好滿一頁又沒有置底文的看不出來，是 false；還沒畫完也是。 */
+        val showsEnd: Boolean
+            get() = drawing != Drawing.PARTIAL && (articles.any { it.index == null } || screen.lines[screen.rows - 2].isBlank())
+    }
+
+    /**
+     * 文章列表畫到哪了。PTT 由上往下畫（pttbbs `psb_main`：標題列、每一列文章、最下面一列），畫完才把終端的游標移回「>」那一列（`cursor_show`）。
+     * 回應分兩段到的時候，標題列已經是「系列《》」、下面卻還是搜尋之前的列表：這種半新半舊的不能拿來用。
+     */
+    enum class Drawing {
+        /** 最下面一列是這種列表的（「文章列表」／「系列文章」，跟標題列對得上），終端的游標也回到「>」那一列了。 */
+        DONE,
+
+        /** 還在畫：最下面一列是空的、跟標題列對不上，或終端的游標還沒回到「>」那一列。 */
+        PARTIAL,
+
+        /** 最下面一列被提示或訊息蓋住（「跳至第幾項」「搜尋作者」），看不出來。 */
+        COVERED,
     }
 
     /**

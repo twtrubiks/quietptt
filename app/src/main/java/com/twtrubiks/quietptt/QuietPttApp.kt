@@ -91,8 +91,8 @@ sealed interface Route {
         override val key get() = "reply-post-$board-$index-${search?.kind}-${search?.query}"
     }
 
-    /** 編輯自己在 [board] 的第 [index] 篇（[search] 有給的話是那次搜尋結果裡的第幾筆）。 */
-    data class Edit(val board: String, val index: Int, val search: ArticleSearch? = null) : Route {
+    /** 編輯自己在 [board] 的第 [index] 篇（[search] 有給的話是那次搜尋結果裡的第幾筆）。[original] 是列表上那一列，不算在 [key] 裡。 */
+    data class Edit(val board: String, val index: Int, val search: ArticleSearch? = null, val original: ArticleSummary? = null) : Route {
         override val key get() = "edit-$board-$index-${search?.kind}-${search?.query}"
     }
 
@@ -152,7 +152,8 @@ private val StackSaver = listSaver<List<Route>, String>(
                     (it.search?.let { s -> "|${s.kind.name}|${s.query}" } ?: "") +
                     "\t${it.title}\t${it.author}" +
                     (it.original?.let { p -> "\t${p.title}\t${p.author}\t${p.date}" } ?: "")
-                is Route.Edit -> "edit|${it.board}|${it.index}" + (it.search?.let { s -> "|${s.kind.name}|${s.query}" } ?: "")
+                is Route.Edit -> "edit|${it.board}|${it.index}" + (it.search?.let { s -> "|${s.kind.name}|${s.query}" } ?: "") +
+                    (it.original?.let { p -> "\t${p.title}\t${p.author}\t${p.date}" } ?: "")
                 // 分類名稱放最後一欄（裡面可能有「|」）
                 is Route.ClassBoards -> "class|${it.path.joinToString("/")}|${it.title}"
                 is Route.Mail -> "mail|${it.index}" + (it.preview?.let { m -> "\t${m.state}\t${m.date}\t${m.author}\t${m.title}" } ?: "")
@@ -202,6 +203,7 @@ private val StackSaver = listSaver<List<Route>, String>(
                     parts[1],
                     parts[2].toInt(),
                     if (parts.size > 4) ArticleSearch(SearchKind.valueOf(parts[3]), parts[4]) else null,
+                    if (tabbed.size == 4) ArticleSummary(null, null, null, date = tabbed[3], author = tabbed[2], title = tabbed[1]) else null,
                 )
                 "class" -> Route.ClassBoards(parts[1].split("/").map(String::toInt), parts[2])
                 "mail" -> Route.Mail(
@@ -298,6 +300,10 @@ fun QuietPttApp() {
         val removed = stack.takeLast(if (stack.getOrNull(stack.size - 2) is Route.Search) 2 else 1)
         stack = stack.dropLast(removed.size) + route
         removed.forEach(::forget)
+    }
+    /** 文章 [route] 改了標題，列表上那一列變成 [row]：重建頁面（轉螢幕）時照新的認那篇。key 不變，頁面的狀態留著。 */
+    fun renamed(route: Route.Article, row: ArticleSummary) {
+        stack = stack.map { if (it is Route.Article && it.key == route.key) it.copy(preview = row) else it }
     }
     /** 進跟 [peer] 的水球對話（提醒的「回覆」、查詢網友的「丟水球」）：已經在那一頁就不疊。 */
     fun openWaterBall(peer: String) {
@@ -401,6 +407,7 @@ fun QuietPttApp() {
                                         onWaterBall = ::openWaterBall,
                                         onReplace = ::replace,
                                         onSearchFromArticle = ::searchFromArticle,
+                                        onRenamed = ::renamed,
                                         onPop = ::pop,
                                         onSettings = { settingsOpen = true },
                                         onSwitchAccount = {
@@ -498,6 +505,7 @@ private fun OnlineScreens(
     onWaterBall: (String) -> Unit,
     onReplace: (Route) -> Unit,
     onSearchFromArticle: (Route.Search) -> Unit,
+    onRenamed: (Route.Article, ArticleSummary) -> Unit,
     onPop: () -> Unit,
     onSettings: () -> Unit,
     onSwitchAccount: () -> Unit,
@@ -563,7 +571,7 @@ private fun OnlineScreens(
             board = route.name,
             account = account,
             onOpenArticle = { ref, row -> onPush(Route.Article(route.name, ref, preview = row)) },
-            onEdit = { onPush(Route.Edit(route.name, it)) },
+            onEdit = { onPush(Route.Edit(route.name, it.index!!, original = it)) },
             onSearch = { onPush(Route.Search(route.name, it)) },
             onPost = { onPush(Route.Post(route.name)) },
             onWaterBall = onWaterBall,
@@ -577,7 +585,7 @@ private fun OnlineScreens(
             search = route.search,
             account = account,
             onOpenArticle = { ref, row -> onPush(Route.Article(route.board, ref, route.search, preview = row)) },
-            onEdit = { onPush(Route.Edit(route.board, it, route.search)) },
+            onEdit = { onPush(Route.Edit(route.board, it.index!!, route.search, original = it)) },
             onSearch = { onReplace(Route.Search(route.board, it)) },
             onWaterBall = onWaterBall,
             onTerminal = { onPush(Route.Terminal) },
@@ -590,10 +598,11 @@ private fun OnlineScreens(
             search = route.search,
             preview = route.preview,
             account = account,
-            onEdit = { (route.article as? ArticleRef.Numbered)?.let { onPush(Route.Edit(route.board, it.index, route.search)) } },
-            onReply = { title, author ->
+            onEdit = { row -> (route.article as? ArticleRef.Numbered)?.let { onPush(Route.Edit(route.board, it.index, route.search, original = row)) } },
+            onRenamed = { onRenamed(route, it) },
+            onReply = { title, author, row ->
                 (route.article as? ArticleRef.Numbered)?.let {
-                    onPush(Route.ReplyPost(route.board, it.index, route.search, title, author, original = route.preview))
+                    onPush(Route.ReplyPost(route.board, it.index, route.search, title, author, original = row))
                 }
             },
             onSearch = { onSearchFromArticle(Route.Search(route.board, it)) },
@@ -621,6 +630,7 @@ private fun OnlineScreens(
             board = route.board,
             index = route.index,
             search = route.search,
+            original = route.original,
             onDone = onPop,
             onTerminal = { onPush(Route.Terminal) },
             onBack = onPop,

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.twtrubiks.quietptt.core.ptt.ArticleInfo
 import com.twtrubiks.quietptt.core.ptt.ArticleRef
 import com.twtrubiks.quietptt.core.ptt.ArticleSearch
+import com.twtrubiks.quietptt.core.ptt.ArticleSummary
 import com.twtrubiks.quietptt.core.ptt.Session
 import kotlinx.coroutines.launch
 
@@ -47,6 +48,7 @@ fun ArticleInfoDialog(
     board: String,
     article: ArticleRef,
     search: ArticleSearch?,
+    row: ArticleSummary?,
     title: String,
     onDismiss: () -> Unit,
 ) {
@@ -56,7 +58,7 @@ fun ArticleInfoDialog(
     val query = remember(session, article) { Action() }
     var info by remember(session, article) { mutableStateOf<ArticleInfo?>(null) }
     LaunchedEffect(session, article) {
-        query.launch(context.container) { info = session.articleInfo(board, article, search) }
+        query.launch(context.container) { info = session.articleInfo(board, article, search, row) }
     }
 
     /** 把 [text] 放進剪貼簿（Android 13 起系統自己會提示複製了）。 */

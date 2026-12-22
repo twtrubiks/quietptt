@@ -41,7 +41,27 @@ data class ArticleHeader(
     val board: String? = null,
     val title: String? = null,
     val time: String? = null,
-)
+) {
+    /**
+     * 這個標頭是不是列表上 [row] 那篇：作者一樣、標題（不含「Re: 」「Fw: 」）開頭一樣（列表太窄會切掉後面）、「時間」的月日跟列表的日期一樣（認得出來才比）。
+     * 標題改過的文章列表是新的、標頭還是舊的，會回 false：要再看列表那一列才知道。
+     */
+    fun matches(row: ArticleSummary): Boolean {
+        val listed = row.subject.replace(REPLY_MARK, "").trimEnd('…', ' ')
+        if (!author.equals(row.author, ignoreCase = true) || title?.trim()?.replace(REPLY_MARK, "")?.startsWith(listed) != true) return false
+        val (month, day) = time?.let { MONTH_DAY.find(it) }?.destructured ?: return true
+        val (listedMonth, listedDay) = row.date.split("/").mapNotNull { it.trim().toIntOrNull() }.takeIf { it.size == 2 } ?: return true
+        return MONTHS.indexOf(month) + 1 == listedMonth && day.toInt() == listedDay
+    }
+
+    private companion object {
+        val REPLY_MARK = Regex("""^((Re|Fw):\s*)+""", RegexOption.IGNORE_CASE)
+
+        /** 「Fri Nov  6 09:19:28 2026」的月、日。 */
+        val MONTH_DAY = Regex("""^\s*\w{3} (\w{3})\s+(\d{1,2}) """)
+        val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    }
+}
 
 /** 文章的一個段落：本文的一列、簽名檔的一列，或一則推文。 */
 sealed interface ArticleItem {

@@ -147,8 +147,9 @@ fun ArticleScreen(
     search: ArticleSearch? = null,
     preview: ArticleSummary? = null,
     account: String = "",
-    onEdit: () -> Unit = {},
-    onReply: (title: String, author: String) -> Unit = { _, _ -> },
+    onEdit: (row: ArticleSummary?) -> Unit = {},
+    onRenamed: (row: ArticleSummary) -> Unit = {},
+    onReply: (title: String, author: String, row: ArticleSummary?) -> Unit = { _, _, _ -> },
     onSearch: (ArticleSearch) -> Unit = {},
     onMail: (to: String, title: String) -> Unit = { _, _ -> },
     onWaterBall: (String) -> Unit = {},
@@ -157,9 +158,11 @@ fun ArticleScreen(
     signedAs: String? = null,
 ) {
     val key = Triple(board, article, search)
+    // 列表上那一列：每個動作都帶著它，序號位移了 Session 才找得到這一篇、不會動到別篇。改了標題要跟著換（[changeTitle]）
+    var row by remember(session, key) { mutableStateOf(preview) }
     var text by remember(session, key) { mutableStateOf<ArticleText?>(null) }
     val navigation = rememberNavigation(session, key) {
-        text = ArticleText.EMPTY + openArticle(board, article, search)
+        text = ArticleText.EMPTY + openArticle(board, article, search, row)
     }
     // 一次只讀一頁：往下捲接下一頁、補中間缺的、到底、檢查新推文共用
     var loading by remember(session, key) { mutableStateOf(false) }
@@ -249,15 +252,15 @@ fun ArticleScreen(
     suspend fun loadMore() {
         val current = text ?: return
         if (current.end != null) return
-        load { session.articlePage(board, article, search, line = (current.numbers.lastOrNull() ?: 0) + 1) }
+        load { session.articlePage(board, article, search, line = (current.numbers.lastOrNull() ?: 0) + 1, row) }
     }
 
     /** 中間缺的 [gap]：從上面捲下來補上半（[gap] 的第一行起那頁），從下面捲上來補下半（到 [gap] 最後一行為止那頁）。 */
     suspend fun loadGap(gap: IntRange, fromBelow: Boolean, below: Int?) {
         if (fromBelow) {
-            load(keepBelow = below) { session.articlePage(board, article, search, line = maxOf(gap.first, gap.last - Session.PAGE_LINES)) }
+            load(keepBelow = below) { session.articlePage(board, article, search, line = maxOf(gap.first, gap.last - Session.PAGE_LINES), row) }
         } else {
-            load { session.articlePage(board, article, search, line = gap.first) }
+            load { session.articlePage(board, article, search, line = gap.first, row) }
         }
     }
 
@@ -278,7 +281,7 @@ fun ArticleScreen(
             try {
                 awaitIdle()
                 val current = text ?: return@launch
-                val next = if (current.end == null) load { session.articleEnd(board, article, search) } ?: return@launch else current
+                val next = if (current.end == null) load { session.articleEnd(board, article, search, row) } ?: return@launch else current
                 scrollToEnd(next)
             } finally {
                 jumping = false
@@ -298,10 +301,10 @@ fun ArticleScreen(
         loading = true
         moreError = null
         try {
-            val page = session.reloadArticle(board, article, search)
+            val page = session.reloadArticle(board, article, search, row)
             val first = ArticleText.EMPTY + page
             var next = if (old.lines.take(first.lines.size) == first.lines) old + page else first
-            if ((toEnd || old.end != null) && !page.progress.isLast) next += session.articleEnd(board, article, search)
+            if ((toEnd || old.end != null) && !page.progress.isLast) next += session.articleEnd(board, article, search, row)
             text = next
             if (toEnd) {
                 jumping = true
@@ -337,7 +340,7 @@ fun ArticleScreen(
         val content = pushText.trim()
         pushing.launch(context.container) {
             try {
-                session.push(board, article, pushType, content, search)
+                session.push(board, article, pushType, content, search, row)
             } catch (e: PushTooLongException) {
                 pushRoom = e.maxBytes
                 throw e
@@ -358,7 +361,7 @@ fun ArticleScreen(
     fun share() = sharing.launch(context.container) {
         var whole = text ?: return@launch
         if (!whole.complete && whole.articleUrl() == null) {
-            whole = session.wholeArticle(board, article, search)
+            whole = session.wholeArticle(board, article, search, row)
             text = whole
         }
         val title = whole.header?.title ?: preview?.title ?: ""
@@ -391,7 +394,7 @@ fun ArticleScreen(
     fun copyAll() = copying.launch(context.container) {
         var whole = text ?: return@launch
         if (!whole.complete) {
-            whole = session.wholeArticle(board, article, search)
+            whole = session.wholeArticle(board, article, search, row)
             text = whole
         }
         withContext(Dispatchers.Main) { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("PTT 文章", whole.plainText()))) }
@@ -409,7 +412,7 @@ fun ArticleScreen(
     fun startSummary() {
         val now = text ?: return
         summary.start(context.container, board, now) {
-            session.wholeArticle(board, article, search).also { text = it }
+            session.wholeArticle(board, article, search, row).also { text = it }
         }
     }
 
@@ -422,8 +425,14 @@ fun ArticleScreen(
     fun changeTitle(newTitle: String) {
         val index = (article as? ArticleRef.Numbered)?.index ?: return
         editing.launch(context.container) {
-            session.editTitle(board, index, newTitle, search)
+            val old = row
+            val list = session.editTitle(board, index, newTitle, search, old)
             context.toast("標題改好了")
+            // 照列表上改好的那一列（列表太窄會切掉後面）
+            list.atCursor?.takeIf { it.author == old?.author && it.date == old.date }?.let {
+                row = it
+                withContext(Dispatchers.Main) { onRenamed(it) }
+            }
             reload()
         }
     }
@@ -432,7 +441,7 @@ fun ArticleScreen(
     fun delete() {
         val index = (article as? ArticleRef.Numbered)?.index ?: return
         deleting.launch(context.container) {
-            session.deleteArticle(board, index, search)
+            session.deleteArticle(board, index, search, row)
             context.toast("文章刪掉了")
         }
     }
@@ -512,7 +521,7 @@ fun ArticleScreen(
                     // 沒填 API key 就沒有這一項
                     if (context.container.claudeKey.present) MenuItem("AI 摘要", "ai_summary", enabled = current != null, onClick = ::openSummary) else null,
                     MenuItem("文章字級", "text_size", onClick = { textSizeOpen = true }),
-                    if (mine) MenuItem("編輯文章", "edit_article", enabled = !busy, onClick = onEdit) else null,
+                    if (mine) MenuItem("編輯文章", "edit_article", enabled = !busy, onClick = { onEdit(row) }) else null,
                     if (mine) MenuItem("修改標題", "edit_title", enabled = !busy, onClick = { titleOpen = true }) else null,
                     if (mine) MenuItem("刪除文章", "delete_article", enabled = !busy, onClick = { deleteOpen = true }) else null,
                 ),
@@ -622,7 +631,7 @@ fun ArticleScreen(
                 }
                 ArticleBottomBar(
                     onPush = { pushOpen = true },
-                    onReply = replyTo?.let { (t, a) -> { onReply(t, a) } },
+                    onReply = replyTo?.let { (t, a) -> { onReply(t, a, row) } },
                     end = end,
                     onEnd = {
                         when (end) {
@@ -647,6 +656,7 @@ fun ArticleScreen(
             board,
             article,
             search,
+            row,
             title = current?.header?.title ?: preview?.title ?: "",
             onDismiss = { infoOpen = false },
         )

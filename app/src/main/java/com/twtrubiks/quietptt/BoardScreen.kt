@@ -88,9 +88,10 @@ import com.twtrubiks.quietptt.core.ptt.Page
 import com.twtrubiks.quietptt.core.ptt.SearchKind
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.connectsWith
-import com.twtrubiks.quietptt.core.ptt.mergedWith
-import com.twtrubiks.quietptt.core.ptt.sameArticlesAs
+import com.twtrubiks.quietptt.core.ptt.isSameArticle
+import com.twtrubiks.quietptt.core.ptt.updatedWith
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -135,7 +136,7 @@ fun BoardScreen(
     search: ArticleSearch? = null,
     account: String = "",
     onOpenArticle: (ArticleRef, ArticleSummary) -> Unit,
-    onEdit: (Int) -> Unit = {},
+    onEdit: (ArticleSummary) -> Unit = {},
     onSearch: (ArticleSearch) -> Unit,
     onPost: (() -> Unit)? = null,
     onWaterBall: (String) -> Unit = {},
@@ -205,24 +206,6 @@ fun BoardScreen(
     val listAtTop by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
     }
-    // 終端上現在那一頁（進板、從文章退回來、載入更舊的之後）併進來：推文數會更新，新文章也會出現。
-    // 本來停在最上面的話留在最上面：新文章排在最上面，不然 LazyColumn 會照 key 留在原本那篇、新的被擠到畫面外。
-    // 跟列出來的接不上的那頁不併（搜尋結果退出來時終端停在很久以前的那頁，併進來中間會缺一段，見 connectsWith）
-    // 先列的是上次記下來的、或上一條連線列的（[fromCache]）：PTT 走到的最新那頁接得上就併，接不上（離開太久，新文章超過一頁）就整份換掉，不然最新的永遠進不來
-    // 同一個序號換成別篇（PTT 刪文沒留「-」那列、後面的往前移了，`sameArticlesAs`）：記著的序號都不對了，整份換掉
-    LaunchedEffect(live) {
-        if (live == null) return@LaunchedEffect
-        val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        val renumbered = !articles.sameArticlesAs(live.articles)
-        val connects = !renumbered && articles.connectsWith(live.articles)
-        if (connects || fromCache || renumbered) {
-            articles = if (connects) articles.mergedWith(live.articles) else live.articles
-            fromCache = false
-            // 整份換掉的也回到最上面：原本捲到的那幾篇已經不在列表裡了。剛發文、回文的也是：要看到剛發的那篇
-            if (atTop || !connects || showNewest) listState.scrollToItem(0)
-        }
-        showNewest = false
-    }
     // 記下列過的，下次進這個板先列（搜尋結果不記；先列的上次那份還沒換成新的也不記）
     LaunchedEffect(articles, fromCache) {
         if (search == null && !fromCache && articles.isNotEmpty()) boardLists.put(account, board, articles)
@@ -250,8 +233,11 @@ fun BoardScreen(
         olderError = null
         scope.launch {
             try {
-                // 接在最下面：上面的列不動，捲動位置不用調
-                articles = articles.mergedWith(session.olderArticles(board, before = oldest, search = search))
+                val older = session.olderArticles(board, before = oldest, search = search)
+                // 接在最下面：上面的列不動，捲動位置不用調。讀的途中列表可能變了（重整、有新文章）：讀完才拿現在的來併，不然會把新的蓋掉
+                val updated = articles.updatedWith(older)
+                if (updated != null) articles = updated
+                else if (articles.firstNotNullOfOrNull { it.index } == oldest) olderError = "列表變了，請重新整理"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -265,7 +251,7 @@ fun BoardScreen(
     var refreshing by remember { mutableStateOf(false) }
     /**
      * 「重整」（BePTT 看板頁下面那顆）：退出重進拿最新的一頁。新文章不多（接得上）就併進來，推文數也跟著更新；
-     * 離開太久、新文章超過一頁（接不上）就整份換成最新那頁，往下捲再載更早的。做完回到最上面（最新的）。搜尋結果是重搜一次。
+     * PTT 上已經沒有的（刪文讓列表變短了）拿掉；離開太久、新文章超過一頁（接不上）就整份換成最新那頁，往下捲再載更早的。做完回到最上面（最新的）。搜尋結果是重搜一次。
      */
     fun refresh() {
         if (refreshing) return
@@ -278,8 +264,7 @@ fun BoardScreen(
                     articles = emptyList()
                 } else {
                     noResults = false
-                    val connects = articles.connectsWith(fresh.articles) && articles.sameArticlesAs(fresh.articles)
-                    articles = if (connects) articles.mergedWith(fresh.articles) else fresh.articles
+                    articles = articles.updatedWith(fresh.articles, newest = fresh.drawing == Page.Drawing.DONE) ?: fresh.articles
                     fromCache = false
                     olderError = null
                     listState.scrollToItem(0)
@@ -294,7 +279,36 @@ fun BoardScreen(
         }
     }
 
-    // 長按一列的動作：都在 App 的 scope 裡跑（離開這一頁也要把 PTT 的提示答完、退回列表）
+    // 終端上現在那一頁（進板、從文章退回來、載入更舊的之後）併進來（[updatedWith]）：推文數會更新，新文章也會出現，序號位移了會對回來。
+    // 畫到一半的（[Page.Drawing]：回應分兩段到，標題列已經是搜尋結果、下面還是之前的列表）先等後半段：畫面一變這裡就重來，一直沒變才照用。
+    // 本來停在最上面的話留在最上面：新文章排在最上面，不然 LazyColumn 會照 key 留在原本那篇、新的被擠到畫面外。
+    // 捲到下面的話停在原本那篇：key 是序號，位移了要自己找它現在在第幾列（[shiftedRow]）。
+    // 跟列出來的接不上的那頁不併（搜尋結果退出來時終端停在很久以前的那頁，併進來中間會缺一段，見 connectsWith）
+    // 先列的是上次記下來的、或上一條連線列的（[fromCache]）：PTT 走到的最新那頁接得上就併，接不上（離開太久，新文章超過一頁）就整份換掉，不然最新的永遠進不來
+    // 有重疊卻一篇都對不上：位移太多，這頁又不一定是最新的，重整一次
+    LaunchedEffect(live) {
+        if (live == null) return@LaunchedEffect
+        if (live.drawing != Page.Drawing.DONE) delay(Session.LIST_STALL_MS)
+        val first = listState.firstVisibleItemIndex
+        val offset = listState.firstVisibleItemScrollOffset
+        val before = articles
+        val updated = before.updatedWith(live.articles, newest = live.drawing == Page.Drawing.DONE && live.showsEnd)
+        if (updated != null || fromCache) {
+            articles = updated ?: live.articles
+            fromCache = false
+            // 整份換掉的也回到最上面：原本捲到的那幾篇已經不在列表裡了。剛發文、回文的也是：要看到剛發的那篇
+            if (first == 0 && offset == 0 || updated == null || showNewest) {
+                listState.scrollToItem(0)
+            } else {
+                shiftedRow(before, updated, first)?.let { listState.requestScrollToItem(it, offset) }
+            }
+        } else if (before.connectsWith(live.articles)) {
+            refresh()
+        }
+        showNewest = false
+    }
+
+    // 長按一列的動作：都在 App 的 scope 裡跑（離開這一頁也要把 PTT 的提示答完、退回列表）。都帶著那一列：序號位移了 Session 會找到原本那篇，找不到就不做
     val clipboard = LocalClipboard.current
     val copying = remember(session, board) { Action() }
     val editing = remember(session, board) { Action() }
@@ -311,8 +325,8 @@ fun BoardScreen(
      * 「複製全文」：打開那篇、一頁一頁翻到底接成整篇（跟文章頁一樣的字），退回列表，放進剪貼簿。
      * [Session.wholeArticle] 一次做完：複製途中點了別篇，那篇等這裡退回列表才開（不會開成正在複製的這篇）。
      */
-    fun copyArticle(ref: ArticleRef) = copying.launch(context.container) {
-        val text = session.wholeArticle(board, ref, search)
+    fun copyArticle(row: BoardRow.Article) = copying.launch(context.container) {
+        val text = session.wholeArticle(board, row.ref, search, row.article)
         clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("PTT 文章", text.plainText())))
         when {
             !text.complete -> context.toast("文章太長，只複製了前 ${text.lastLine} 行")
@@ -321,15 +335,15 @@ fun BoardScreen(
         }
     }
 
-    fun changeTitle(index: Int, newTitle: String) = editing.launch(context.container) {
-        session.editTitle(board, index, newTitle, search)
+    fun changeTitle(article: ArticleSummary, newTitle: String) = editing.launch(context.container) {
+        session.editTitle(board, article.index!!, newTitle, search, article)
         context.toast("標題改好了")
         // 搜尋結果裡改的：PTT 要退出搜尋才給改，終端已經不在結果裡，重搜一次
         if (search != null) refresh()
     }
 
-    fun delete(index: Int) = deleting.launch(context.container) {
-        session.deleteArticle(board, index, search)
+    fun delete(article: ArticleSummary) = deleting.launch(context.container) {
+        session.deleteArticle(board, article.index!!, search, article)
         context.toast("文章刪掉了")
         if (search != null) refresh()
     }
@@ -351,8 +365,8 @@ fun BoardScreen(
             // 已經在同一個搜尋結果裡就不給按（搜了也是同一頁）
             MenuItem("尋找同作者文章", "same_author", enabled = byAuthor != null && byAuthor != search, onClick = { byAuthor?.let(onSearch) }),
             MenuItem("尋找同標題文章", "same_title", enabled = byTitle != null && byTitle != search, onClick = { byTitle?.let(onSearch) }),
-            MenuItem(if (copying.active) "複製中…" else "複製全文", "copy_all", enabled = !busy, onClick = { copyArticle(row.ref) }),
-            if (mine) MenuItem("編輯文章", "edit_article", enabled = !busy, onClick = { onEdit(index) }) else null,
+            MenuItem(if (copying.active) "複製中…" else "複製全文", "copy_all", enabled = !busy, onClick = { copyArticle(row) }),
+            if (mine) MenuItem("編輯文章", "edit_article", enabled = !busy, onClick = { onEdit(row.article) }) else null,
             if (mine) MenuItem("修改標題", "edit_title", enabled = !busy, onClick = { titleFor = row.article }) else null,
             if (mine) MenuItem("刪除文章", "delete_article", enabled = !busy, onClick = { deleteFor = row.article }) else null,
         )
@@ -449,7 +463,7 @@ fun BoardScreen(
             onDismiss = { titleFor = null },
             onConfirm = {
                 titleFor = null
-                changeTitle(article.index!!, it)
+                changeTitle(article, it)
             },
         )
     }
@@ -458,7 +472,7 @@ fun BoardScreen(
             onDismiss = { deleteFor = null },
             onConfirm = {
                 deleteFor = null
-                delete(article.index!!)
+                delete(article)
             },
         )
     }
@@ -466,7 +480,7 @@ fun BoardScreen(
         UserInfoDialog(session, id, onDismiss = { authorFor = null }, onWaterBall = onWaterBall.takeUnless { id.equals(account, ignoreCase = true) })
     }
     infoFor?.let { row ->
-        ArticleInfoDialog(session, board, row.ref, search, title = row.article.title, onDismiss = { infoFor = null })
+        ArticleInfoDialog(session, board, row.ref, search, row.article, title = row.article.title, onDismiss = { infoFor = null })
     }
 }
 
@@ -754,6 +768,17 @@ fun boardRows(articles: List<ArticleSummary>): List<BoardRow.Article> {
     val newestFirst = articles.filter { it.index != null }.sortedByDescending { it.index }
         .map { BoardRow.Article(it, ArticleRef.Numbered(it.index!!)) }
     return pinnedRows + newestFirst
+}
+
+/**
+ * 列表從 [before] 換成 [after]、畫面最上面是第 [first] 列：那一篇的序號位移了的話，回它現在在第幾列。
+ * 沒位移（LazyColumn 照 key 就會停在它那裡）、或找不到回 null。
+ */
+fun shiftedRow(before: List<ArticleSummary>, after: List<ArticleSummary>, first: Int): Int? {
+    val reading = boardRows(before).getOrNull(first)?.article?.takeIf { it.index != null } ?: return null
+    val rows = boardRows(after)
+    if (rows.any { it.article.index == reading.index && it.article.isSameArticle(reading) }) return null
+    return rows.indexOfFirst { it.article.index != null && it.article.isSameArticle(reading) }.takeIf { it >= 0 }
 }
 
 /**

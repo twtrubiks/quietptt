@@ -26,6 +26,22 @@ class ArticleListTest {
     }
 
     @Test
+    fun theArticleBeingReadIsFoundAgainAfterTheNumbersShift() {
+        val before = (1..5).map { row(it, "第 $it 篇") }
+        // 第 2 篇刪掉、不留那列：第 4 篇變成第 3 篇。畫面最上面是第 4 篇（新的在上，第 1 列）
+        val after = listOf(1, 3, 4, 5).mapIndexed { i, n -> row(i + 1, "第 $n 篇") }
+        assertEquals(1, shiftedRow(before, after, first = 1))
+        // 刪掉的比它新：它的序號沒變
+        val newerGone = listOf(1, 2, 3, 5).mapIndexed { i, n -> row(i + 1, "第 $n 篇") }
+        assertEquals(null, shiftedRow(before, newerGone, first = 2)) // 第 3 篇還是第 3 篇：key 留得住
+        // 沒位移、推文數變了、那篇不見了：都不用自己捲
+        assertEquals(null, shiftedRow(before, before.map { it.copy(pushCount = 9) } + row(6, "第 6 篇"), first = 1))
+        assertEquals(null, shiftedRow(before, newerGone, first = 1))
+        // 最上面是置底文
+        assertEquals(null, shiftedRow(articles, articles, first = 0))
+    }
+
+    @Test
     fun boardsWithoutPinnedJustListNewestFirst() {
         assertEquals(listOf("101", "100"), boardRows(listOf(row(100), row(101))).map { it.key })
         assertEquals(emptyList<BoardRow>(), boardRows(emptyList()))

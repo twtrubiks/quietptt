@@ -141,6 +141,9 @@ class Session(
     /** 終端現在停著的搜尋結果是哪一次搜的（只有這裡會按鍵搜尋）；在整個列表上就是 null。 */
     private var currentSearch: ArticleSearch? = null
 
+    /** 現在開著的文章對過是列表上哪一列（[goToArticle]）：標題改過的，標頭對不上，不要每次都退出去再看一次。離開文章就清掉（[awaitPageLoop]）。 */
+    @Volatile private var verified: ArticleSummary? = null
+
     /** 最新的畫面；畫面每變一次就發一次（每次都是新的物件，`!==` 就是變了）。 */
     val screens: StateFlow<Screen> get() = _screens
 
@@ -254,6 +257,7 @@ class Session(
 
     /**
      * 等到畫面符合 [predicate]，而且之後 [quietMs] 內沒有再變。
+     * 文章列表畫到一半停住（回應分好幾段到，[Page.Drawing.PARTIAL]）的話等久一點（[LIST_STALL_MS]），不把半新半舊的列表當成畫完了。
      * 有給 [after] 的話，先等畫面從 [after] 變成別的再開始看（送出按鍵之後用，免得拿按之前的畫面當答案）。
      * 超過 [timeoutMs] 丟 [UnexpectedScreenException]；連線關了丟 [SessionClosedException]。
      */
@@ -262,7 +266,7 @@ class Session(
         quietMs: Long = QUIET_MS,
         after: Screen? = null,
         predicate: (Page) -> Boolean,
-    ): Page = awaitPageWith(timeoutMs, { quietMs }, after, predicate)
+    ): Page = awaitPageWith(timeoutMs, { if (it is Page.ArticleList && it.drawing == Page.Drawing.PARTIAL) maxOf(quietMs, LIST_STALL_MS) else quietMs }, after, predicate)
 
     /**
      * 同 [awaitPage]，安靜要等多久看認出來的是哪一頁（[quietFor] 回 0 就不等）。
@@ -298,6 +302,7 @@ class Session(
                 val quietMs = quietFor(page)
                 if (quietMs <= 0 || withTimeoutOrNull(quietMs) { nextScreen(current) } == null) {
                     settled = current
+                    if (page !is Page.ArticleView) verified = null
                     ScreenParser.newMail(page)?.let { _newMail.value = it }
                     return page
                 }
@@ -907,9 +912,11 @@ class Session(
      * 置底文按 End 到最後一筆、往上數 [ArticleRef.Pinned.fromBottom] 筆再按 Enter。
      * 現在已經在文章頁就用它（重進同一頁、轉螢幕不會再走一次）；不在第一頁的話按 Home 回到開頭（真機確認 Home 回到「01~22」）。
      * 有 [search] 的話 [article] 是搜尋結果裡的第幾筆：先確定終端還停在那個搜尋結果（不是就重搜一次）再跳。
+     * [row] 是使用者點的那一列：開到的不是它（序號位移了）就在附近找，找不到丟 [RefusedException]（[goToArticle]）。
+     * 這裡以下對一篇文章做事的都有 [row]，意思一樣。
      */
-    suspend fun openArticle(board: String, article: ArticleRef, search: ArticleSearch? = null): Page.ArticleView = navigate {
-        val page = goToArticle(board, article, search)
+    suspend fun openArticle(board: String, article: ArticleRef, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleView = navigate {
+        val page = goToArticle(board, article, search, row)
         if (page.progress.firstLine <= 1) page
         else pressPage(Keys.HOME, page) { it.progress.firstLine <= 1 }
     }
@@ -918,8 +925,8 @@ class Session(
      * 文章往下翻一頁（PgDn），回傳翻過去的那頁；用 [ArticleText.plus] 接起來。已經是最後一頁就不按鍵、回傳現在這頁。
      * 現在不在文章頁（例如切到終端畫面亂按過）就先打開 [article]（從第一頁開始，所以呼叫的人要從頭接）。
      */
-    suspend fun nextArticlePage(board: String, article: ArticleRef, search: ArticleSearch? = null): Page.ArticleView = navigate {
-        val page = goToArticle(board, article, search)
+    suspend fun nextArticlePage(board: String, article: ArticleRef, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleView = navigate {
+        val page = goToArticle(board, article, search, row)
         if (page.progress.isLast) page
         else pressPage(Keys.PAGE_DOWN, page) { it.progress.firstLine > page.progress.firstLine }
     }
@@ -931,8 +938,8 @@ class Session(
      * 最後幾頁對齊文章結尾，所以回傳的那頁可能從更前面開始；[line] 超過文章結尾的話回傳最後一頁。
      * 不在文章裡（終端畫面亂按過、查詢使用者回來）先打開 [article]（停在第一頁），再跳過去。
      */
-    suspend fun articlePage(board: String, article: ArticleRef, search: ArticleSearch? = null, line: Int): Page.ArticleView = navigate {
-        val page = goToArticle(board, article, search)
+    suspend fun articlePage(board: String, article: ArticleRef, search: ArticleSearch? = null, line: Int, row: ArticleSummary? = null): Page.ArticleView = navigate {
+        val page = goToArticle(board, article, search, row)
         when {
             page.covers(line) -> page
             line <= 1 -> pressPage(Keys.HOME, page) { it.progress.firstLine <= 1 }
@@ -945,8 +952,8 @@ class Session(
      * [article] 的最後一頁（App 的「到底」：不用一頁一頁翻過去）：End（pmore `pmore_cmd_end`，照原始碼寫的）。
      * 已經在最後一頁就不按鍵。
      */
-    suspend fun articleEnd(board: String, article: ArticleRef, search: ArticleSearch? = null): Page.ArticleView = navigate {
-        val page = goToArticle(board, article, search)
+    suspend fun articleEnd(board: String, article: ArticleRef, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleView = navigate {
+        val page = goToArticle(board, article, search, row)
         if (page.progress.isLast) page else pressPage(Keys.END, page) { it.progress.isLast }
     }
 
@@ -961,8 +968,8 @@ class Session(
      * 結果打開的是正在複製的這篇。現在別的導覽等這裡退回列表才開始。
      * 翻了 [MAX_ARTICLE_PAGES] 頁還沒到底就停，回傳的 [ArticleText.complete] 是 false。
      */
-    suspend fun wholeArticle(board: String, article: ArticleRef, search: ArticleSearch? = null): ArticleText = navigate {
-        var page = goToArticle(board, article, search)
+    suspend fun wholeArticle(board: String, article: ArticleRef, search: ArticleSearch? = null, row: ArticleSummary? = null): ArticleText = navigate {
+        var page = goToArticle(board, article, search, row)
         if (page.progress.firstLine > 1) page = pressPage(Keys.HOME, page) { it.progress.firstLine <= 1 }
         var text = ArticleText.EMPTY + page
         var pages = 1
@@ -983,15 +990,17 @@ class Session(
      * （不能按 `Q` 按掉：框裡再按一次 `Q` 是切換列表顯示文章價格）。有 [search] 的話是搜尋結果裡的第幾筆，回到的也是搜尋結果。
      * 被刪的文章不會叫到這裡（列表上被刪的那列不能長按）。
      */
-    suspend fun articleInfo(board: String, article: ArticleRef, search: ArticleSearch? = null): ArticleInfo = navigate {
+    suspend fun articleInfo(board: String, article: ArticleRef, search: ArticleSearch? = null, row: ArticleSummary? = null): ArticleInfo = navigate {
         var now = awaitQuiet()
         if (now is Page.ArticleView) now = press(Keys.LEFT, now) { it is Page.ArticleList }
         val list = goToList(board, search, from = now) ?: throw RefusedException(NO_RESULTS, _screens.value)
+        // 有 [row] 就先移過去看是不是那篇，再按 Q：框裡沒有標題，拿錯了看不出來
+        val at = if (row != null && article is ArticleRef.Numbered) moveTo(list, article.index, row, retitled = search?.kind != SearchKind.AUTHOR) else list
         val move = when (article) {
-            is ArticleRef.Numbered -> if (list.cursor != article.index) article.index.toString() + Keys.ENTER else ""
-            is ArticleRef.Pinned -> Keys.END + Keys.UP.repeat(article.fromBottom)
+            is ArticleRef.Numbered -> if (row == null && list.cursor != article.index) article.index.toString() + Keys.ENTER else ""
+            is ArticleRef.Pinned -> pinnedKeys(list, article, row)
         }
-        val box = press(move + "Q", list) { it is Page.PressAnyKey && ScreenParser.articleInfo(it.screen) != null }
+        val box = press(move + "Q", at) { it is Page.PressAnyKey && ScreenParser.articleInfo(it.screen) != null }
         val info = ScreenParser.articleInfo(box.screen)!!
         press(Keys.ENTER, box) { it is Page.ArticleList }
         info
@@ -1001,9 +1010,9 @@ class Session(
      * 重新讀一次 [article]（App 的「檢查新推文」）：現在在文章裡就先按左鍵退回列表再打開，回傳第一頁。
      * 不能只按 Home：pttbbs 的閱讀器（`more`）開文章時讀一次檔，在裡面翻來翻去不會再讀，新的推文要退出來重進才看得到。
      */
-    suspend fun reloadArticle(board: String, article: ArticleRef, search: ArticleSearch? = null): Page.ArticleView = navigate {
+    suspend fun reloadArticle(board: String, article: ArticleRef, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleView = navigate {
         (awaitQuiet() as? Page.ArticleView)?.let { press(Keys.LEFT, it) { p -> p is Page.ArticleList } }
-        goToArticle(board, article, search)
+        goToArticle(board, article, search, row)
     }
 
     /**
@@ -1017,7 +1026,7 @@ class Session(
         var page = awaitQuiet()
         if (page is Page.ArticleView) page = press(Keys.LEFT, page) { it !is Page.Unknown }
         if (page is Page.ArticleList && page.isBoard(board)) {
-            if (page.filtered) page = press(Keys.LEFT, page) { it is Page.ArticleList && it.isBoard(board) && !it.filtered }
+            if (page.filtered) page = pressList(Keys.LEFT, page) { it.isBoard(board) && !it.filtered }
             currentSearch = null
             if (search == null) page = enterBoard(Keys.LEFT + selectFromMainMenu(board), page)
         }
@@ -1035,33 +1044,120 @@ class Session(
      * 找不到游標就不動（不知道會不會變）。
      */
     private suspend fun goToNewest(list: Page.ArticleList): Page.ArticleList {
-        val tailShown = list.articles.any { it.index == null } || list.screen.lines[list.screen.rows - 2].isBlank()
         val cursor = list.cursor
-        if (tailShown || cursor == null) return list
-        val from = if (cursor == list.articles.lastOrNull()?.index && cursor > 1) press(Keys.UP, list) { it is Page.ArticleList } else list
-        return press(Keys.END, from) { it is Page.ArticleList } as Page.ArticleList
+        if (list.showsEnd || cursor == null) return list
+        val from = if (cursor == list.articles.lastOrNull()?.index && cursor > 1) pressList(Keys.UP, list) else list
+        return pressList(Keys.END, from)
     }
 
     /**
-     * 走到 [article]：已經在文章頁就是它（認不出是哪一篇，看板頁、文章頁一次只開一篇）；不然走到列表，
+     * 走到 [article]：已經在文章頁就是它（[row] 對不上標頭的話不是，見下面）；不然走到列表，
      * 一般文章打序號 Enter（「跳至第幾項」）再 Enter 開文章，置底文 End、往上數、Enter，**一次送出去**：
      * PTT 照順序吃先打的字，中間的列表不會畫出來（pfterm 有先打的字就不更新畫面，BePTT 也是一次送整串）。
      * 游標已經在那篇上就不打序號（PTT 對跳到原地一個字都不回，真機）。後面加 Ctrl-L，看到進度列畫完就是整頁到了（[pressPage]）。
+     *
+     * [row] 是列表上那一列：序號會位移（搜尋結果重算、人少的板刪文不留那列），照舊序號開會開到別篇。所以打開之後拿標頭對
+     * （[ArticleHeader.matches]，不用多一次來回），對不上就退回列表看那一列（[moveTo]）：是那篇就再進去（改過標題的，標頭還是舊的），
+     * 不是就在附近找。已經開著的文章也對（上一頁還沒退出去就點了另一篇）；不在第一頁看不到標頭，就當它是。
      */
-    private suspend fun goToArticle(board: String, article: ArticleRef, search: ArticleSearch?): Page.ArticleView {
-        val now = awaitQuiet()
-        if (now is Page.ArticleView) return now
+    private suspend fun goToArticle(board: String, article: ArticleRef, search: ArticleSearch?, row: ArticleSummary?): Page.ArticleView {
+        var now = awaitQuiet()
+        if (now is Page.ArticleView) {
+            if (row == null || now.progress.firstLine > 1 || verified?.isSameArticle(row) == true || now.isOf(row)) return now
+            now = press(Keys.LEFT, now) { it !is Page.Unknown }
+        }
         // 剛剛等過畫面安靜了，進板不用再等一次（省 QUIET_MS）
         val list = goToList(board, search, from = now) ?: throw RefusedException(NO_RESULTS, _screens.value)
-        val keys = when (article) {
-            is ArticleRef.Numbered -> (if (list.cursor != article.index) article.index.toString() + Keys.ENTER else "") + Keys.ENTER
-            is ArticleRef.Pinned -> Keys.END + Keys.UP.repeat(article.fromBottom) + Keys.ENTER
+        // 游標已經在那篇上：看過那一列了，不用對標頭
+        val seen = article is ArticleRef.Numbered && list.cursor == article.index && row != null && list.atCursor?.isSameArticle(row) == true
+        val move = when (article) {
+            is ArticleRef.Numbered -> if (list.cursor != article.index) article.index.toString() + Keys.ENTER else ""
+            is ArticleRef.Pinned -> Keys.END + Keys.UP.repeat(article.fromBottom)
         }
-        send(keys + Keys.CTRL_L)
-        var page = awaitPageWith(DEFAULT_TIMEOUT_MS, ::pageQuiet, list.screen) { it is Page.ArticleView || it is Page.PressAnyKey }
+        var page = enterArticle(list, move, article)
+        if (row != null && !seen && !page.isOf(row)) {
+            val back = pressList(Keys.LEFT, page)
+            page = when (article) {
+                // 作者的搜尋結果每一篇作者都一樣，標題不一樣就不能當成是改過標題
+                is ArticleRef.Numbered -> enterArticle(moveTo(back, article.index, row, retitled = search?.kind != SearchKind.AUTHOR), "", article)
+                is ArticleRef.Pinned -> enterArticle(back, pinnedKeys(back, article, row), article)
+            }
+        }
+        verified = row
+        return page
+    }
+
+    /** 在列表 [list] 上按 [move] 移到那篇、Enter 打開。那篇被刪了（按 Enter PTT 不理，只有 Ctrl-L 重畫的列表）丟 [RefusedException]。 */
+    private suspend fun enterArticle(list: Page.ArticleList, move: String, article: ArticleRef): Page.ArticleView {
+        send(move + Keys.ENTER + Keys.CTRL_L)
+        var page = awaitPageWith(DEFAULT_TIMEOUT_MS, ::pageQuiet, list.screen) {
+            it is Page.ArticleView || it is Page.PressAnyKey ||
+                (it is Page.ArticleList && it.drawing == Page.Drawing.DONE && it.cursor == (article as? ArticleRef.Numbered)?.index && it.atCursor?.deleted == true)
+        }
+        if (page is Page.ArticleList) throw RefusedException("這篇文章已經被刪了", page.screen)
         if (page is Page.PressAnyKey) page = pressPage(Keys.ENTER, page) { true }
         return page as Page.ArticleView
     }
+
+    /** 這一頁的標頭是不是 [row] 那篇（[ArticleHeader.matches]）；沒有標頭的回 false。 */
+    private fun Page.ArticleView.isOf(row: ArticleSummary): Boolean = (ArticleText.EMPTY + this).header?.matches(row) == true
+
+    /** 從列表移到置底文要按的鍵：End、往上數。有 [row] 而且看得到列表的尾巴，就照它現在倒數第幾筆；找不到（置底文換過了）丟 [RefusedException]。 */
+    private suspend fun pinnedKeys(list: Page.ArticleList, article: ArticleRef.Pinned, row: ArticleSummary?): String {
+        if (row == null) return Keys.END + Keys.UP.repeat(article.fromBottom)
+        val pinned = goToNewest(list).articles.filter { it.index == null }.asReversed()
+        val same = pinned.indices.filter { pinned[it].isSameArticle(row) }.minByOrNull { abs(it - article.fromBottom) }
+            ?: article.fromBottom.takeIf { pinned.getOrNull(it)?.sameWriting(row) == true }
+            ?: throw RefusedException(ARTICLE_GONE, _screens.value)
+        return Keys.END + Keys.UP.repeat(same)
+    }
+
+    /**
+     * 列表 [from] 上把游標移到序號 [index] 的那篇（已經在那篇上就不動）。
+     *
+     * [row] 有給的話要是那一篇（[isSameArticle]）才算：不是就看這頁、前一頁、後一頁有沒有，移過去再對一次（每按一個鍵 PTT 都可能重算搜尋結果）；
+     * 找不到丟 [RefusedException]，**什麼都不做**，免得推文、刪文落到別篇。
+     * [retitled]：附近都找不到、而 [index] 那一列作者與日期一樣只有標題不同，就當成是改過標題的那篇。只給讀文章用，刪改自己的文章不能這樣猜。
+     */
+    private suspend fun moveTo(from: Page.ArticleList, index: Int, row: ArticleSummary?, retitled: Boolean = false): Page.ArticleList {
+        if (row == null) {
+            return if (from.cursor == index) from else pressList(index.toString() + Keys.ENTER, from) { it.cursor == index }
+        }
+        var list = from
+        var target = index
+        repeat(MAX_MOVES) {
+            list = jump(list, target)
+            if (list.atCursor?.isSameArticle(row) == true) return list
+            val shown = list.articles.mapNotNull { it.index }
+            // 前一頁、後一頁（這頁已經是列表的尾巴就沒有後一頁）
+            val neighbors = listOfNotNull((shown.minOrNull() ?: 1) - 1, ((shown.maxOrNull() ?: 0) + 1).takeUnless { list.showsEnd })
+            var found = list.nearest(row, index)
+            for (next in neighbors) {
+                if (found != null || next < 1) continue
+                list = jump(list, next)
+                found = list.nearest(row, index)
+            }
+            if (found == null) {
+                if (retitled) list = jump(list, index)
+                if (retitled && list.cursor == index && list.atCursor?.sameWriting(row) == true) return list
+                throw RefusedException(ARTICLE_GONE, list.screen)
+            }
+            target = found
+        }
+        throw RefusedException(ARTICLE_GONE, list.screen)
+    }
+
+    /** 這頁上 [row] 那篇的序號；有好幾篇一樣的取離 [index] 最近的。 */
+    private fun Page.ArticleList.nearest(row: ArticleSummary, index: Int): Int? =
+        articles.filter { it.isSameArticle(row) }.mapNotNull { it.index }.minByOrNull { abs(it - index) }
+
+    /**
+     * 打 [index] Enter 跳過去。比最後一篇還大的 PTT 不動（pttbbs `search_num`）、一個字都不回，所以後面加 Ctrl-L，一定會重畫；
+     * 回傳的游標不一定在 [index]，呼叫的人自己看。
+     */
+    private suspend fun jump(list: Page.ArticleList, index: Int): Page.ArticleList =
+        if (list.cursor == index) list
+        else pressList(index.toString() + Keys.ENTER + Keys.CTRL_L, list) { it.isBoard(list.board) && it.filtered == list.filtered }
 
     /**
      * [board] 裡序號比 [before] 小的文章（App 往下捲到底載入更舊的）：回傳畫面上看到的那些，至少大半頁（到第 1 篇為止）。
@@ -1077,20 +1173,20 @@ class Session(
     suspend fun olderArticles(board: String, before: Int, search: ArticleSearch? = null): List<ArticleSummary> = navigate {
         val found = sortedMapOf<Int, ArticleSummary>()
         fun collect(list: Page.ArticleList) = list.articles.forEach { a -> a.index?.takeIf { it < before }?.let { found[it] = a } }
-        fun Page.isListOf(predicate: (List<ArticleSummary>) -> Boolean) =
-            this is Page.ArticleList && isBoard(board) && filtered == (search != null) && predicate(articles)
+        fun Page.ArticleList.isListOf(predicate: (List<ArticleSummary>) -> Boolean) =
+            isBoard(board) && filtered == (search != null) && predicate(articles)
 
         var list = goToList(board, search) ?: throw RefusedException(NO_RESULTS, _screens.value)
         // 終端現在那頁有 before - 1 那篇才直接用；沒有就跳過去，就算那頁的序號都比 before 小
         // （搜尋結果按左鍵退出來停在很久以前的頁：直接收下來，跟列出來的中間會缺一段）
         val target = before - 1
         if (before > 1 && list.articles.none { it.index == target }) {
-            list = press(target.toString() + Keys.ENTER, list) { p -> p.isListOf { it.any { a -> a.index == target } } } as Page.ArticleList
+            list = pressList(target.toString() + Keys.ENTER, list) { p -> p.isListOf { it.any { a -> a.index == target } } }
         }
         collect(list)
         val oldest = if (found.isEmpty()) null else found.firstKey()
         if (oldest != null && oldest > 1 && found.size < list.articles.size / 2) {
-            list = press(Keys.PAGE_UP, list) { p -> p.isListOf { it.any { a -> (a.index ?: Int.MAX_VALUE) < oldest } } } as Page.ArticleList
+            list = pressList(Keys.PAGE_UP, list) { p -> p.isListOf { it.any { a -> (a.index ?: Int.MAX_VALUE) < oldest } } }
             collect(list)
         }
         found.values.toList()
@@ -1138,8 +1234,8 @@ class Session(
 
     /**
      * 回一篇文章到看板（pttbbs 列表的 `y` → `do_reply` → `do_generalboardreply` → `do_post_article`）。
-     * 列表上游標移到序號 [index] 的那篇（[search] 有給的話是那次搜尋的結果裡的第幾筆）；[original] 有給的話先對那一列的作者與標題，
-     * 對不上（看板變了）就不回，免得回錯篇 → 按 `y` →「▲ 回應至 (F)看板 …」答 f（只回到看板，不寄給作者）→
+     * 列表上游標移到序號 [index] 的那篇（[search] 有給的話是那次搜尋的結果裡的第幾筆）；[original] 是列表上的原文那一列，有給的話先對過、
+     * 位移了就在附近找，找不到就不回（[moveTo]），免得回錯篇 → 按 `y` →「▲ 回應至 (F)看板 …」答 f（只回到看板，不寄給作者）→
      * 「採用原標題[Y/n]?」：[PostReply.title] 是 null 答 y，不然答 n、「新標題：」Ctrl-Y 清掉預填的再打 →
      * 「請問要引用原文嗎」答 [PostReply.quote] → 編輯器打內文 → Ctrl-X、s → 簽名檔這些照 [post] 答完，回到列表。
      * 有引言時游標在第一行、引言上面（`vedit2`：不管有沒有引用，游標都從 (0,0) 開始）：內文打完空一行再接引言。
@@ -1156,12 +1252,8 @@ class Session(
         reply: PostReply,
         search: ArticleSearch? = null,
     ): Page.ArticleList = navigate {
-        val list = cursorOn(board, index, search)
-        val row = list.articles.firstOrNull { it.index == index }
-        if (row == null || (original != null && (!row.author.equals(original.author, ignoreCase = true) || row.title != original.title))) {
-            throw UnexpectedScreenException("看板變了：第 $index 篇不是要回的那篇，回看板重新整理再回", list.screen)
-        }
-        if (row.deleted) throw RefusedException("這篇文章已經被刪了", list.screen)
+        val list = cursorOn(board, index, search, original)
+        if (list.atCursor?.deleted == true) throw RefusedException("這篇文章已經被刪了", list.screen)
         val back: (Page) -> Boolean = { it is Page.ArticleList }
         var page = pressOrNothing("y", list) { it is Page.ReplyPrompt || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：你在這個板不能發文（或這篇不能回）", list.screen)
@@ -1375,8 +1467,15 @@ class Session(
      * [text] 太長 PTT 把放不下的字丟掉、不說（`getdata` 的長度，[pushMaxBytes]）：打完字先看輸入框收下的跟 [text] 一不一樣，
      * 不一樣就 Ctrl-C 清掉、不推，丟 [PushTooLongException]（照 PTT 問的「推 代號:」算出這個板的上限，[pushRoom]）。
      */
-    suspend fun push(board: String, article: ArticleRef, type: PushType, text: String, search: ArticleSearch? = null): Unit = navigate {
-        val view = goToArticle(board, article, search)
+    suspend fun push(
+        board: String,
+        article: ArticleRef,
+        type: PushType,
+        text: String,
+        search: ArticleSearch? = null,
+        row: ArticleSummary? = null,
+    ): Unit = navigate {
+        val view = goToArticle(board, article, search, row)
         var page = press("X", view) { it is Page.PushPrompt || it is Page.CommentPrompt || it is Page.PressAnyKey || isForcedPushQuestion(it.screen) }
         if (isForcedPushQuestion(page.screen)) {
             // 板主在禁止推文的板：PTT 問要不要以管理身份強制推文。不替使用者用管理身份推，答預設的不要（Enter），PTT 回到文章
@@ -1430,12 +1529,12 @@ class Session(
      * 等「請確定刪除(Y/N)?[N]」（[Page.DeletePrompt]）答 y，列表上那篇的作者變成「-」、標題「(本文已被刪除) [代號]」。
      * 看板上的人少的時候 PTT 不留那一列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）：那篇直接不見、後面的序號往前移一號，原序號換成別篇或沒了。
      * 真機答 y 之後是「請按任意鍵繼續」（同一張表單印「已刪除文章。」，或疊在列表上）：按掉它，看那篇是不是真的刪了
-     * （變成「-」、或不見了），刪了就算成功。記著的列表序號可能都位移了：併列表時用 [sameArticlesAs] 看出來。
+     * （變成「-」、或不見了），刪了就算成功。記著的列表序號可能都位移了：併列表時 [updatedWith] 會對出來。
      * 不是自己的文章、或這個板不給刪時 PTT 一個字都不回（`DONOTHING`）：等 [SHORT_TIMEOUT_MS] 沒反應就丟例外。
      * [search] 有給的話 [index] 是那次搜尋結果裡的第幾筆（[cursorInBoard]）。
      */
-    suspend fun deleteArticle(board: String, index: Int, search: ArticleSearch? = null): Page.ArticleList = navigate {
-        val list = cursorInBoard(board, index, search)
+    suspend fun deleteArticle(board: String, index: Int, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleList = navigate {
+        val list = cursorInBoard(board, index, search, row)
         val at = list.cursor ?: index
         val target = list.articles.firstOrNull { it.index == at }
         val prompt = pressOrNothing("d", list) { it is Page.DeletePrompt || it is Page.PressAnyKey }
@@ -1446,8 +1545,8 @@ class Session(
         val message = noticeAboveAnyKey(after.screen)
         val back = press(Keys.ENTER, after) { it is Page.ArticleList } as Page.ArticleList
         val now = back.articles.firstOrNull { it.index == at }
-        // 留著那列是「-」；沒留的話那個序號換成了別篇（作者或日期不一樣）、或是最後一篇就沒了
-        val removed = target != null && (now == null || (!now.deleted && (now.author != target.author || now.date != target.date)))
+        // 留著那列是「-」；沒留的話那個序號換成了別篇、或是最後一篇就沒了
+        val removed = target != null && (now == null || (!now.deleted && !now.isSameArticle(target)))
         if (now?.deleted != true && !removed) {
             throw UnexpectedScreenException(message.ifEmpty { "文章沒有刪掉" }, after.screen)
         }
@@ -1470,8 +1569,8 @@ class Session(
      * 要扣稿費的（「修改此標題需扣除全部稿費」）答 n、原因丟出來，不代使用者花錢。不給改的 PTT 沒反應或說「無法修改標題: …」。
      * [search] 有給的話 [index] 是那次搜尋結果裡的第幾筆（[cursorInBoard]）。
      */
-    suspend fun editTitle(board: String, index: Int, title: String, search: ArticleSearch? = null): Page.ArticleList = navigate {
-        val list = cursorInBoard(board, index, search)
+    suspend fun editTitle(board: String, index: Int, title: String, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleList = navigate {
+        val list = cursorInBoard(board, index, search, row)
         val prompt = pressOrNothing("T", list) { it is Page.TitlePrompt || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：只能改自己文章的標題", list.screen)
         if (prompt is Page.PressAnyKey) failWith(prompt, "PTT 不讓改標題")
@@ -1512,8 +1611,9 @@ class Session(
         newBody: String,
         replies: List<PushReply> = emptyList(),
         search: ArticleSearch? = null,
+        row: ArticleSummary? = null,
     ): Page.ArticleList = navigate {
-        val list = cursorInBoard(board, index, search)
+        val list = cursorInBoard(board, index, search, row)
         var editor = pressOrNothing("E", list) { it is Page.Editor || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：只能編輯自己的文章", list.screen)
         if (editor is Page.PressAnyKey) failWith(editor, "PTT 不讓編輯")
@@ -1711,14 +1811,13 @@ class Session(
     }
 
     /**
-     * 走到 [board] 的整個列表（[search] 有給的話是那次搜尋的結果）、游標移到序號 [index] 的那篇（打序號 Enter；已經在那篇上就不動）。
+     * 走到 [board] 的整個列表（[search] 有給的話是那次搜尋的結果）、游標移到序號 [index] 的那篇，要是 [row] 那篇才算（[moveTo]）。
      * 在文章裡先退回列表。
      */
-    private suspend fun cursorOn(board: String, index: Int, search: ArticleSearch? = null): Page.ArticleList {
+    private suspend fun cursorOn(board: String, index: Int, search: ArticleSearch?, row: ArticleSummary?): Page.ArticleList {
         (awaitQuiet() as? Page.ArticleView)?.let { press(Keys.LEFT, it) { p -> p is Page.ArticleList } }
         val list = goToList(board, search) ?: throw RefusedException(NO_RESULTS, _screens.value)
-        if (list.cursor == index) return list
-        return press(index.toString() + Keys.ENTER, list) { it is Page.ArticleList && it.cursor == index } as Page.ArticleList
+        return moveTo(list, index, row)
     }
 
     /**
@@ -1727,10 +1826,11 @@ class Session(
      * 都擋 `MODE_SELECT`），所以：在結果裡游標移到那筆按 `Q` 讀文章代碼（AID）、Enter 關掉，左鍵退出搜尋，
      * 在整個列表按 `#`（pttbbs `read.c` `select_by_aid`，最下面一列「搜尋文章代碼(AID): #」）打代碼 Enter，游標就跳到那篇。
      * 找不到（第 22 列「找不到這個文章代碼(AID)…」加任意鍵）就按掉、丟例外。
+     * [row] 有給的話兩邊都要是那一篇（[moveTo]），對不上就丟例外、不動它。
      */
-    private suspend fun cursorInBoard(board: String, index: Int, search: ArticleSearch?): Page.ArticleList {
-        if (search == null) return cursorOn(board, index)
-        val results = cursorOn(board, index, search)
+    private suspend fun cursorInBoard(board: String, index: Int, search: ArticleSearch?, row: ArticleSummary?): Page.ArticleList {
+        if (search == null) return cursorOn(board, index, null, row)
+        val results = cursorOn(board, index, search, row)
         val box = press("Q", results) { it is Page.PressAnyKey && ScreenParser.articleInfo(it.screen) != null }
         val aid = ScreenParser.articleInfo(box.screen)?.aid
         press(Keys.ENTER, box) { it is Page.ArticleList }
@@ -1750,6 +1850,7 @@ class Session(
         }
         found as Page.ArticleList
         if (found.cursor == null) throw UnexpectedScreenException("在看板裡找不到這篇", found.screen)
+        if (row != null && found.atCursor?.isSameArticle(row) != true) throw RefusedException(ARTICLE_GONE, found.screen)
         return found
     }
 
@@ -1845,7 +1946,7 @@ class Session(
     private suspend fun goToList(board: String, search: ArticleSearch?, from: Page? = null): Page.ArticleList? {
         var list = goToBoard(board, from)
         if (list.filtered && (search == null || search != currentSearch)) {
-            list = press(Keys.LEFT, list) { it is Page.ArticleList && it.isBoard(board) && !it.filtered } as Page.ArticleList
+            list = pressList(Keys.LEFT, list) { it.isBoard(board) && !it.filtered }
         }
         if (!list.filtered) currentSearch = null
         if (search == null || list.filtered) return list
@@ -1856,7 +1957,8 @@ class Session(
     private suspend fun runSearch(board: String, search: ArticleSearch, from: Page.ArticleList): Page.ArticleList? {
         val prompt = press(search.kind.key, from) { it.screen.lines.last().contains(search.kind.prompt) }
         val searched = { p: Page -> (p is Page.ArticleList && p.isBoard(board) && p.filtered) || p is Page.PressAnyKey }
-        val result = passSlowAlerts(press(search.query + Keys.ENTER, prompt, searched), searched)
+        send(search.query + Keys.ENTER)
+        val result = passSlowAlerts(awaitPageWith(DEFAULT_TIMEOUT_MS, ::listQuiet, prompt.screen, searched), searched)
         if (result is Page.PressAnyKey) {
             // 「 ◆ 找不到符合條件的文章。 [按任意鍵繼續]」（`vshowmsg`，真機確認）：按掉它就回到整個列表
             val message = anyKeyMessage(result.screen)
@@ -1961,6 +2063,18 @@ class Session(
         send(keys)
         return awaitPage(after = from.screen, predicate = expect)
     }
+
+    /**
+     * 送出 [keys]，等一頁符合 [expect] 的文章列表**畫完**（[Page.Drawing]）。跟 [press] 差在最下面一列還是提示（[Page.Drawing.COVERED]）也多等：
+     * 搜尋打完關鍵字，標題列先變「系列《》」，最下面那列「搜尋作者: …」要到最後才換掉，中間是搜尋之前的列表。
+     */
+    private suspend fun pressList(keys: String, from: Page, expect: (Page.ArticleList) -> Boolean = { true }): Page.ArticleList {
+        send(keys)
+        return awaitPageWith(DEFAULT_TIMEOUT_MS, ::listQuiet, from.screen) { it is Page.ArticleList && expect(it) } as Page.ArticleList
+    }
+
+    private fun listQuiet(page: Page): Long =
+        if (page is Page.ArticleList && page.drawing != Page.Drawing.DONE) LIST_STALL_MS else QUIET_MS
 
     /**
      * 文章（或信）裡按 [keys]，後面加 Ctrl-L（[Keys.CTRL_L]）：PTT 清掉畫面、由上往下整頁重畫，進度列最後才畫
@@ -2598,6 +2712,15 @@ class Session(
 
         /** 畫面幾毫秒沒變就當它畫完了。 */
         const val QUIET_MS = 80L
+
+        /** 文章列表畫到一半停住時最多等多久（[Page.Drawing]）：後半段晚到就等到它，一直沒來就照現在的畫面。 */
+        const val LIST_STALL_MS = 2_000L
+
+        /** 列表上找位移了的文章（[moveTo]）最多移幾次游標。 */
+        private const val MAX_MOVES = 3
+
+        /** 要動的那篇不在列表上了（[moveTo]）。 */
+        const val ARTICLE_GONE = "找不到這篇文章：可能被刪了、改了標題，或列表變了。請重新整理列表再試"
 
         /** 發文打內文時等編輯器畫完：內文長的話回應分好幾段來，安靜久一點才算。 */
         const val BODY_QUIET_MS = 600L

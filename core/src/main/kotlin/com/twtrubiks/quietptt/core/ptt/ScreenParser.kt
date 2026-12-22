@@ -85,6 +85,7 @@ object ScreenParser {
                     filtered = top.contains("系列《"),
                     cursor = rows.firstOrNull { it.cursor }?.article?.index,
                     online = lines.getOrNull(2)?.let { ONLINE.find(it) }?.groupValues?.get(1)?.toIntOrNull(),
+                    drawing = listDrawing(screen, filtered = top.contains("系列《"), empty = rows.isEmpty()),
                 )
             }
             else -> Page.Unknown(screen)
@@ -552,6 +553,26 @@ object ScreenParser {
             val after = rows.getOrNull(i + 1)?.takeIf { it.indexIsSure }?.article?.index
             val index = before?.plus(1) ?: after?.minus(1) ?: row.article.index
             ArticleRow(row.article.copy(index = index), indexIsSure = true, cursor = row.cursor)
+        }
+    }
+
+    /**
+     * 文章列表畫完了沒（[Page.Drawing]）：最下面一列認「文章列表」（搜尋結果是「系列文章」），終端的游標要停在「>」上（舊式「●」的後半）：
+     * 畫那一列的途中游標也在那一列，所以連欄一起看。
+     * 一篇都沒有的列表（[empty]）沒有「>」，只看最下面一列。
+     */
+    private fun listDrawing(screen: Screen, filtered: Boolean, empty: Boolean): Page.Drawing {
+        val bottom = screen.lines.last().trimStart()
+        val caption = if (filtered) "系列文章" else "文章列表"
+        return when {
+            bottom.startsWith(caption) -> {
+                val mark = screen.text(screen.cursorRow, 0, 2)
+                val back = screen.cursorRow in LIST_FIRST_ROW until screen.rows - 1 &&
+                    (mark.startsWith(">") && screen.cursorCol == 0 || mark.startsWith("●") && screen.cursorCol == 1)
+                if (back || empty) Page.Drawing.DONE else Page.Drawing.PARTIAL
+            }
+            bottom.isEmpty() || bottom.startsWith("文章列表") || bottom.startsWith("系列文章") -> Page.Drawing.PARTIAL
+            else -> Page.Drawing.COVERED
         }
     }
 

@@ -122,7 +122,7 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
         val target = list.articles.filter { it.index != null && it.author != "-" }.maxBy { it.pushCount ?: -1 }
         say("  要開的：#${target.index} 推文 ${target.pushCount}")
         val ref = ArticleRef.Numbered(target.index!!)
-        val first = step("開文章") { session.openArticle(board, ref) } ?: return
+        val first = step("開文章") { session.openArticle(board, ref, row = target) } ?: return
         say("  ${first.progress}")
         var text = ArticleText.EMPTY + first
         var pages = 1
@@ -140,7 +140,7 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
         if (!jumps(session, board, ref, text, { name, block -> step(name, false, block) }, ::say)) failed = true
 
         // 「檢查新推文」：在最後一頁按，退回列表（游標停在這篇上）再打開，回到第一頁
-        val reloaded = step("檢查新推文（重讀）") { session.reloadArticle(board, ref) }
+        val reloaded = step("檢查新推文（重讀）") { session.reloadArticle(board, ref, row = target) }
         if (reloaded == null) failed = true else {
             say("  ${reloaded.progress}")
             val again = ArticleText.EMPTY + reloaded
@@ -151,7 +151,7 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
         }
 
         // 看板長按「複製全文」：一次打開、翻到底、退回列表。跟上面一頁一頁讀的一樣（中間有人推文就多幾行）
-        val whole = step("複製全文（整篇一次讀完、退回列表）") { session.wholeArticle(board, ref) }
+        val whole = step("複製全文（整篇一次讀完、退回列表）") { session.wholeArticle(board, ref, row = target) }
         if (whole == null) failed = true else {
             val same = whole.lines.take(text.lines.size) == text.lines
             val onList = session.page is Page.ArticleList
@@ -160,13 +160,13 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
         }
 
         // 看板長按「查詢文章資訊」：游標移到那篇按 Q、讀框、Enter 回列表。代碼要有、網址要是這個板的
-        val info = step("文章資訊（序號 Enter、Q）") { session.articleInfo(board, ref) }
+        val info = step("文章資訊（序號 Enter、Q）") { session.articleInfo(board, ref, row = target) }
         if (info == null) failed = true else {
             val onList = session.page is Page.ArticleList
             say("  #${info.aid}　${info.url}　${info.notes}，回到列表：$onList")
             if (info.aid == null || info.url?.contains("/$board/", ignoreCase = true) != true || !onList) failed = true
         }
-        val pinnedInfo = step("置底文的文章資訊（End、Q）") { session.articleInfo(board, ArticleRef.Pinned(fromBottom = 0)) }
+        val pinnedInfo = step("置底文的文章資訊（End、Q）") { session.articleInfo(board, ArticleRef.Pinned(fromBottom = 0), row = list.articles.lastOrNull { it.index == null }) }
         if (pinnedInfo == null) failed = true else {
             val onList = session.page is Page.ArticleList
             say("  #${pinnedInfo.aid}　${pinnedInfo.notes}，回到列表：$onList")
@@ -182,7 +182,7 @@ suspend fun endToEnd(board: String, ssh: Boolean = false) {
             say("  ${fresh.articles.size} 篇，最新 #$now（進板時 #$before），置底 ${fresh.articles.count { it.index == null }}，跟進板那頁接得上：${list.articles.connectsWith(fresh.articles)}")
             if (!fresh.isBoard(board) || fresh.filtered || now < before) failed = true
         }
-        val pinned = step("開置底文") { session.openArticle(board, ArticleRef.Pinned(fromBottom = 0)) }
+        val pinned = step("開置底文") { session.openArticle(board, ArticleRef.Pinned(fromBottom = 0), row = list.articles.lastOrNull { it.index == null }) }
         if (pinned != null) say("  ${pinned.body.getOrNull(1)?.trim()}　${pinned.progress}")
         // 停在文章裡叫重整：先退回列表再退出重進
         val freshFromArticle = step("在置底文裡重整") { session.reloadBoard(board) }
@@ -443,15 +443,16 @@ private suspend fun searches(
         "標題沒有「$keyword」：${titles.articles.filterNot { it.title.contains(keyword, ignoreCase = true) }.map { it.title }}"
     }
     val newest = titles.articles.last()
-    val opened = step("開結果裡最新的 #${newest.index}") { session.openArticle(board, ArticleRef.Numbered(newest.index!!), byTitle) } as Page.ArticleView?
+    val opened = step("開結果裡最新的 #${newest.index}") { session.openArticle(board, ArticleRef.Numbered(newest.index!!), byTitle, newest) } as Page.ArticleView?
     if (opened != null) {
         val header = opened.body.getOrNull(1)?.trim().orEmpty()
         say("  $header")
         // 列表上的標題可能被截掉（標題欄寬有限），比前面一段就好
-        val shown = newest.title.removePrefix("R: ").removePrefix("Fw: ").take(10)
-        check(header.contains(shown)) { "開到的不是那篇：列表上是「${newest.title}」" }
+        val shown = newest.title.removePrefix("R: ").removePrefix("Fw: ")
+        // 發了之後才補上分類的，列表是「[情報] 標題」、標頭還是「標題」
+        check(header.contains(shown.take(10)) || header.contains(shown.substringAfter("] ").take(10))) { "開到的不是那篇：列表上是「${newest.title}」" }
         // 「檢查新推文」：退回的是搜尋結果（不會再搜一次），游標停在這筆上，再打開
-        val reloaded = step("結果裡的這篇檢查新推文（重讀）") { session.reloadArticle(board, ArticleRef.Numbered(newest.index!!), byTitle) } as Page.ArticleView?
+        val reloaded = step("結果裡的這篇檢查新推文（重讀）") { session.reloadArticle(board, ArticleRef.Numbered(newest.index!!), byTitle, newest) } as Page.ArticleView?
         check(reloaded?.body?.getOrNull(1)?.trim() == header) { "重讀之後不是同一篇：「${reloaded?.body?.getOrNull(1)?.trim()}」" }
     }
     // 搜尋結果頁的「重整」：在文章裡也行，先退回結果、退出系列文章模式、再搜一次。拿到的跟剛剛的一樣（中間有新文章就多幾筆）

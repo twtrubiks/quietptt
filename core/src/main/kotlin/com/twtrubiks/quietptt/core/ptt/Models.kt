@@ -2,6 +2,7 @@ package com.twtrubiks.quietptt.core.ptt
 
 import com.twtrubiks.quietptt.core.terminal.Attr
 import com.twtrubiks.quietptt.core.terminal.ColorSpan
+import kotlin.math.abs
 
 /**
  * 我的最愛或看板列表上的一個看板。[category] 是「綜合」「八卦」這種分類；目錄（資料夾）的 [isFolder] 為 true。
@@ -103,16 +104,56 @@ fun List<ArticleSummary>.connectsWith(more: List<ArticleSummary>): Boolean {
 }
 
 /**
- * [more] 跟目前列出來的，同一個序號是不是同一篇：兩邊都沒被刪、作者或日期卻不一樣，就是 PTT 把刪掉的那列拿掉、後面的往前移了
- * （pttbbs `SAFE_ARTICLE_DELETE_NUSER`：看板上的人少於這個數時刪文不留「-」那一列），記著的序號都不對了，要整份換成 [more]。
- * 被刪的（作者「-」）不比：留著那列時作者就是會變成「-」。標題、推文數會改，也不比。
+ * 兩列是不是同一篇：作者、日期、標題（不含前面的記號，[ArticleSummary.subject]）都一樣。序號會變、推文數與未讀記號會變，不比。
+ * 被刪的（作者「-」）認不出原本是哪篇，不算。同一個人同一天發兩篇標題一樣的分不出來。
  */
-fun List<ArticleSummary>.sameArticlesAs(more: List<ArticleSummary>): Boolean {
-    val mine = filter { it.index != null && !it.deleted }.associateBy { it.index }
-    return more.none { theirs ->
-        val known = mine[theirs.index] ?: return@none false
-        !theirs.deleted && (known.author != theirs.author || known.date != theirs.date)
+fun ArticleSummary.isSameArticle(other: ArticleSummary): Boolean = sameWriting(other) && subject == other.subject
+
+/** 作者與日期一樣、都沒被刪：標題不一樣的話，可能是改過標題，也可能是同一個人同一天的另一篇。 */
+internal fun ArticleSummary.sameWriting(other: ArticleSummary): Boolean =
+    !deleted && !other.deleted && author.equals(other.author, ignoreCase = true) && date == other.date
+
+/**
+ * 終端上那一頁 [more] 併進目前列出來的（App 的列表：進板、從文章退回來、重整、載入更早的都用它）。併不進來回 null：
+ * 中間會缺一段（[connectsWith]），或有重疊卻一篇都對不上。
+ *
+ * 序號會位移：看板上的人少時刪文不留「-」那列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）、搜尋結果重算過，後面的都往前（或往後）移。
+ * 同一個序號變成別篇，就拿兩邊都有的那幾篇對出移了幾號：[more] 的範圍照它的，比它舊的、比它新的照最近那篇移的號數跟著改。
+ * 只有標題不一樣、那兩篇又都沒有出現在別的序號，是改了標題，不是位移。
+ *
+ * [newest]：[more] 是列表最後面那頁。比它的最後一篇還後面的序號 PTT 上已經沒有了，拿掉。
+ */
+fun List<ArticleSummary>.updatedWith(more: List<ArticleSummary>, newest: Boolean = false): List<ArticleSummary>? {
+    val mine = filter { it.index != null }.associateBy { it.index!! }
+    val theirs = more.filter { it.index != null }.associateBy { it.index!! }
+    if (mine.isEmpty() || theirs.isEmpty()) return mergedWith(more)
+    if (!connectsWith(more)) return null
+
+    // 他們那篇在我這邊是幾號（有好幾篇一樣的取最近的）
+    val moved = theirs.mapNotNull { (index, article) ->
+        if (mine[index]?.isSameArticle(article) == true) return@mapNotNull index to index
+        mine.filterValues { it.isSameArticle(article) }.keys.minByOrNull { abs(it - index) }?.let { it to index }
+    }.sortedBy { it.second }
+    val renumbered = theirs.any { (index, article) ->
+        val known = mine[index] ?: return@any false
+        when {
+            known.deleted || article.deleted || known.isSameArticle(article) -> false
+            !known.sameWriting(article) -> true
+            // 標題不一樣：這兩篇有沒有哪一篇其實在別的序號
+            else -> moved.any { it.second == index } || theirs.values.any { it.isSameArticle(known) }
+        }
     }
+    val last = theirs.keys.max()
+    val rows = if (renumbered) {
+        val (oldestMine, oldestTheirs) = moved.firstOrNull() ?: return null
+        val (newestMine, newestTheirs) = moved.last()
+        val older = mine.filterKeys { it < oldestMine }.values.map { it.copy(index = it.index!! + oldestTheirs - oldestMine) }
+        val newer = mine.filterKeys { it > newestMine }.values.map { it.copy(index = it.index!! + newestTheirs - newestMine) }
+        older.filter { it.index!! in 1 until theirs.keys.min() } + newer.filter { it.index!! > last } + filter { it.index == null }
+    } else {
+        this
+    }
+    return rows.filter { !newest || it.index == null || it.index <= last }.mergedWith(more)
 }
 
 /** 要打開文章列表上的哪一篇：一般文章看序號；置底文沒有序號，看它是倒數第幾個。 */

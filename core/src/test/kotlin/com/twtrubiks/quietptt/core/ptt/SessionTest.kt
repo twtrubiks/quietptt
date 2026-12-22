@@ -766,7 +766,7 @@ class SessionTest {
                 Fixtures.articleRow(n, push = " 3", mark = '+', author = "author$n", title = "[標的] 第 $n 篇", cursor = if (n == cursor) ">" else " ")
             }
             val header = listOf("【板主:sysop】                股票板                    看板《Stock》", "[←]離開 [→]閱讀", "  編號    日 期 作  者       文  章  標  題")
-            return (header + rows).joinToString("\n")
+            return (header + rows + List(23 - header.size - rows.size) { "" } + " 文章列表  (^P)發表 (y)回應 (X)推文").joinToString("\n")
         }
         return FakePtt(screen()) { input ->
             Thread.sleep(LAG_MS)

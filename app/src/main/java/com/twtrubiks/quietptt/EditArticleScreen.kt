@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.twtrubiks.quietptt.core.ptt.ArticleItem
 import com.twtrubiks.quietptt.core.ptt.ArticleRef
 import com.twtrubiks.quietptt.core.ptt.ArticleSearch
+import com.twtrubiks.quietptt.core.ptt.ArticleSummary
 import com.twtrubiks.quietptt.core.ptt.ArticleText
 import com.twtrubiks.quietptt.core.ptt.PushReply
 import com.twtrubiks.quietptt.core.ptt.Session
@@ -53,6 +54,7 @@ import com.twtrubiks.quietptt.core.ptt.pushAnchors
  * 把本文（[editableBody]：標頭之後、簽名檔之前）放進多行輸入框；「儲存」先問一次，再叫 [Session.editArticle]：
  * 進 PTT 的編輯器把舊本文一行一行刪掉、打新的、存檔。走 App 的 scope、不給返回（跟發文一樣，不能留在編輯器裡）。
  * 存好了回文章（[onDone]），文章頁重新打開就是新的內容。[search] 有給的話 [index] 是那次搜尋結果裡的第幾筆。
+ * [original] 是列表上那一列：序號位移了照它找，不會改到別篇。
  * 改了本文的話原文的顏色會不見（App 看到的是純文字）；本文沒改就不碰它。推文與簽名檔不會動到。
  *
  * 輸入框下面列出這篇的推文（跟文章頁同一個樣子 [CommentRow]）與推文之間作者以前寫的回應（只能看）。
@@ -61,7 +63,16 @@ import com.twtrubiks.quietptt.core.ptt.pushAnchors
  * 存檔時回應插在那則推文下面（[PushReply]，位置是 [pushAnchors]）。推文是一進來讀到的那些，編輯途中新來的不會自己出現。
  */
 @Composable
-fun EditArticleScreen(session: Session, board: String, index: Int, search: ArticleSearch?, onDone: () -> Unit, onTerminal: () -> Unit, onBack: () -> Unit) {
+fun EditArticleScreen(
+    session: Session,
+    board: String,
+    index: Int,
+    search: ArticleSearch?,
+    original: ArticleSummary?,
+    onDone: () -> Unit,
+    onTerminal: () -> Unit,
+    onBack: () -> Unit,
+) {
     var article by remember(session, board, index) { mutableStateOf<ArticleText?>(null) }
     // 存檔途中頁面重建（轉螢幕、切到別的 App 被收掉）也是同一份：存好了照樣回文章，還在存照樣轉圈；
     // 這時不去讀文章（存完會回文章；出錯才讀）。不然重建的那一頁看起來像還沒存，再按一次回應會插兩次
@@ -71,11 +82,11 @@ fun EditArticleScreen(session: Session, board: String, index: Int, search: Artic
         "edit-$board-$index-${search?.kind}-${search?.query}",
         enabled = article != null || !saving.active && !saving.done,
     ) {
-        var text = ArticleText.EMPTY + openArticle(board, ArticleRef.Numbered(index), search)
-        while (!text.complete) text += nextArticlePage(board, ArticleRef.Numbered(index), search)
+        var text = ArticleText.EMPTY + openArticle(board, ArticleRef.Numbered(index), search, original)
+        while (!text.complete) text += nextArticlePage(board, ArticleRef.Numbered(index), search, original)
         article = text
     }
-    val original = remember(article) { article?.editableBody() }
+    val oldBody = remember(article) { article?.editableBody() }
     // 第一則推文起的每一則（推文，與推文之間的字：作者以前寫的回應、「※ 編輯」），推文帶著它是第幾則（0 起，跟 anchors 對得上）
     val tail = remember(article) {
         val items = article?.items().orEmpty()
@@ -93,15 +104,15 @@ fun EditArticleScreen(session: Session, board: String, index: Int, search: Artic
     var replies by rememberSaveable(board, index) { mutableStateOf(HashMap<Int, String>()) }
     val container = LocalContext.current.container
     // 第一次讀到原文才填進輸入框（轉螢幕回來不要把改到一半的蓋掉）
-    LaunchedEffect(original) { if (body == null && original != null) body = original.joinToString("\n") }
+    LaunchedEffect(oldBody) { if (body == null && oldBody != null) body = oldBody.joinToString("\n") }
 
     fun save() {
-        val old = original ?: return
+        val old = oldBody ?: return
         val new = body ?: return
         val inserts = replies.filterValues { it.isNotBlank() }.mapNotNull { (n, text) ->
             anchors.getOrNull(n)?.let { PushReply(it.fromEnd, it.line, text.trimEnd()) }
         }
-        saving.launch(container) { session.editArticle(board, index, old, new, inserts, search) }
+        saving.launch(container) { session.editArticle(board, index, old, new, inserts, search, original) }
     }
     LaunchedEffect(saving.done) { if (saving.done) onDone() }
     BackHandler(enabled = saving.active) {}
@@ -125,7 +136,7 @@ fun EditArticleScreen(session: Session, board: String, index: Int, search: Artic
             else -> {
                 val colors = pushColors()
                 val images = remember(session, board, index) { OpenedImages() }
-                val bodyChanged = original != null && text != original.joinToString("\n")
+                val bodyChanged = oldBody != null && text != oldBody.joinToString("\n")
                 val replyCount = replies.values.count { it.isNotBlank() }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("edit_list")) {
                     item(key = "editor") {

@@ -91,6 +91,22 @@ tools/capture/build/install/capture/bin/capture --timing tools/capture/out/recor
 tools/capture/build/install/capture/bin/capture --e2e-write
 ```
 
+**搜尋與重整會不會跳掉**：`capture --search-refresh 看板 情境`（**只看不寫**）照 `BoardScreen` 併列表的寫法跑搜尋、開文章、退回、載入更早的、重整，
+每一步對結果符不符合搜尋條件、序號連不連續、開到的是不是點的那篇。情境用逗號接：`board`、`author`、`title`、`push`、`repeat`（作者搜尋連著重整）。
+VM 上一次回應通常一段到齊，碰不到「畫到一半」：加 `--slow 種子 --gap 毫秒` 把回應隨機切成兩段、後半段晚到。
+併列表用的是 App 同一個 `updatedWith`，什麼時候併是照抄的（`SearchRefresh.kt` 的 `ListModel`），改了 `BoardScreen` 要一起改。
+
+```bash
+tools/capture/build/install/capture/bin/capture --search-refresh Gossiping repeat --slow 1 --gap 40
+```
+
+`capture --partial 錄影檔` 不連 PTT：把每次回應在每個位置切開，看畫到一半、內容不對的列表會不會被當成畫完了（`Page.Drawing`）。
+剩下的應該只有回應最前面十幾個 byte（還沒開始畫，整份都是舊的）。
+
+`capture --search-shift-write`（加 `--second` 是另一組）**會寫到 PTT，只在使用者要求時跑**：寫死只在 Test 板，用兩條連線，一條發 4 篇再刪、
+讓「作者＝自己」的搜尋結果序號往前移，另一條當 App，看開文章、重整、推文、刪文、改標題會不會落到別篇。只動自己剛發的，最後都刪掉。
+兩條連線登入要隔二十幾秒（「登入太頻繁」）。
+
 在自己的電腦上也能錄：
 
 ```bash

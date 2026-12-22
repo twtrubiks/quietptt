@@ -65,6 +65,26 @@ fun main(args: Array<String>): Unit = runBlocking {
         if (exitCode != 0) exitProcess(exitCode)
         return@runBlocking
     }
+    // --search-shift-write：Test 板發 4 篇、刪掉，看搜尋結果的序號變了之後 App 會不會開到別篇（見 SearchRefresh.kt）。使用者要求才跑
+    if ("--search-shift-write" in args) {
+        searchShift(second = "--second" in args)
+        if (exitCode != 0) exitProcess(exitCode)
+        return@runBlocking
+    }
+    // --search-refresh [看板] [board,author,title,push,repeat]：搜尋、重整、開文章混著做，看列表會不會跳掉（見 SearchRefresh.kt）。只看不寫
+    // 加 --slow 種子 [--gap 毫秒] 把收到的回應隨機切成兩段，模擬手機網路卡一下
+    args.indexOf("--search-refresh").takeIf { it >= 0 }?.let { i ->
+        args.indexOf("--gap").takeIf { it >= 0 }?.let { SlowTransport.gapMs = args[it + 1].toLong() }
+        searchRefresh(args.getOrElse(i + 1) { "Gossiping" }, args.getOrElse(i + 2) { "board,author,title,push" }.split(",").toSet(),
+            slow = args.indexOf("--slow").takeIf { it >= 0 }?.let { args[it + 1].toLong() })
+        if (exitCode != 0) exitProcess(exitCode)
+        return@runBlocking
+    }
+    // --partial 錄影檔：回應在每個位置切開，看畫到一半會不會被認成畫完的列表（見 PartialPages.kt）。不連 PTT
+    args.indexOf("--partial").takeIf { it >= 0 }?.let { i ->
+        partialPages(args[i + 1])
+        return@runBlocking
+    }
     // --timing 錄影檔…：分析錄好的錄影（recording-時間.txt），每個檔印一份時間量測。不連 PTT
     args.indexOf("--timing").takeIf { it >= 0 }?.let { i ->
         val files = args.drop(i + 1).takeWhile { !it.startsWith("--") }

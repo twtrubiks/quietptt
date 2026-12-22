@@ -97,7 +97,7 @@ class ReplyPostTest {
         assertTrue(list.isBoard("MobileComm"))
         // 游標移過去、y、看板、採用原標題、引用；內文打在引言上面（後面空一行）；存檔、簽名檔、任意鍵
         assertEquals(
-            listOf("153897\r", "y", "f\r", "y\r", "y\r", "我也遇到\r一樣的問題\r\r", Keys.ctrl('X'), "s\r", "1\r", "\r"),
+            listOf(JUMP, "y", "f\r", "y\r", "y\r", "我也遇到\r一樣的問題\r\r", Keys.ctrl('X'), "s\r", "1\r", "\r"),
             ptt.received,
         )
     }
@@ -110,7 +110,7 @@ class ReplyPostTest {
             session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個", title = "Re: 改個標題", quote = false))
         }
         assertEquals(
-            listOf("153897\r", "y", "f\r", "n\r", Keys.ctrl('Y') + "Re: 改個標題\r", "n\r", "推一個", Keys.ctrl('X'), "s\r", "0\r", "\r"),
+            listOf(JUMP, "y", "f\r", "n\r", Keys.ctrl('Y') + "Re: 改個標題\r", "n\r", "推一個", Keys.ctrl('X'), "s\r", "0\r", "\r"),
             ptt.received,
         )
     }
@@ -125,10 +125,10 @@ class ReplyPostTest {
             }
             fail("對不上不該回")
         } catch (e: UnexpectedScreenException) {
-            assertTrue(e.message!!, e.message!!.contains("不是要回的那篇"))
+            assertEquals(Session.ARTICLE_GONE, e.message)
         }
-        // 只移了游標，沒按 y
-        assertEquals(listOf("153897\r"), ptt.received)
+        // 只移了游標（再看前一頁有沒有），沒按 y
+        assertEquals(listOf(JUMP, "153891\r" + Keys.CTRL_L), ptt.received)
     }
 
     @Test
@@ -142,7 +142,7 @@ class ReplyPostTest {
             assertTrue(e.message!!, e.message!!.contains("無法回應至看板"))
         }
         // 答 q（不改寄給作者）
-        assertEquals(listOf("153897\r", "y", "q\r"), ptt.received)
+        assertEquals(listOf(JUMP, "y", "q\r"), ptt.received)
     }
 
     @Test
@@ -156,7 +156,7 @@ class ReplyPostTest {
             assertEquals("這個板不開放回文", e.message)
         }
         // 「要改回信給作者嗎」答 n
-        assertEquals(listOf("153897\r", "y", "n\r"), ptt.received)
+        assertEquals(listOf(JUMP, "y", "n\r"), ptt.received)
     }
 
     @Test
@@ -170,7 +170,7 @@ class ReplyPostTest {
             assertTrue(e.message!!, e.message!!.contains("結案"))
         }
         // `vmsg` 按 Enter（不是 y）就是不回
-        assertEquals(listOf("153897\r", "y", "\r"), ptt.received)
+        assertEquals(listOf(JUMP, "y", "\r"), ptt.received)
     }
 
     @Test
@@ -187,7 +187,7 @@ class ReplyPostTest {
         }
         // e 回編輯器，Ctrl-X、a 放棄，任意鍵回列表；不答 w（強制寫入）
         assertEquals(
-            listOf("153897\r", "y", "f\r", "y\r", "y\r", "+1\r\r", Keys.ctrl('X'), "s\r", "e\r", Keys.ctrl('X'), "a\r", "\r"),
+            listOf(JUMP, "y", "f\r", "y\r", "y\r", "+1\r\r", Keys.ctrl('X'), "s\r", "e\r", Keys.ctrl('X'), "a\r", "\r"),
             ptt.received,
         )
         assertFalse(ptt.received.contains("w\r"))
@@ -215,7 +215,9 @@ class ReplyPostTest {
         return FakePtt(LIST) { input ->
             Thread.sleep(LAG_MS)
             val next = when {
-                at == LIST && input == "153897\r" -> LIST_ON_153897
+                at == LIST && input == JUMP -> LIST_ON_153897
+                // 找位移了的那篇（前一頁）：這個假看板只有這一頁，照樣重畫
+                at == LIST_ON_153897 && input.endsWith("\r" + Keys.CTRL_L) -> LIST_ON_153897
                 at == LIST_ON_153897 && input == "y" -> onY
                 at == REPLY_PROMPT && input == "f\r" -> FORM
                 (at == CANNOT_REPLY && input == "q\r") || (at == NO_REPLY && input == "n\r") || (at == CLOSED && input == "\r") -> LIST_ON_153897
@@ -249,6 +251,9 @@ class ReplyPostTest {
     private companion object {
         const val LAG_MS = 300L
         const val TEST_TIMEOUT_MS = 15_000L
+
+        /** 游標移到原文：打序號 Enter，Ctrl-L 一定會重畫。 */
+        const val JUMP = "153897\r" + Keys.CTRL_L
 
         val LIST = Fixtures.text("article-list")
         val LIST_ON_153897 = LIST.replace(">153909", " 153909").replace(" 153897", ">153897")
