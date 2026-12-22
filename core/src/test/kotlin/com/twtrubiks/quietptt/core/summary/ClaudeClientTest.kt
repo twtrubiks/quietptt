@@ -81,7 +81,7 @@ class ClaudeClientTest {
         val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
         assertEquals("server-side-fallback-2026-07-01", request.headers["anthropic-beta"])
         val body = Json.parse(request.body!!.utf8()) as Map<*, *>
-        assertEquals("claude-sonnet-5-5", body["model"])
+        assertEquals("claude-sonnet-5-6", body["model"])
         assertEquals(mapOf("effort" to "medium"), body["output_config"])
         assertEquals("default", body["fallbacks"])
     }
@@ -171,7 +171,7 @@ class ClaudeClientTest {
         val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
         assertEquals("sk-test", request.headers["x-api-key"])
         val body = Json.parse(request.body!!.utf8()) as Map<*, *>
-        assertEquals("claude-sonnet-5-5", body["model"])
+        assertEquals("claude-sonnet-5-6", body["model"])
         assertEquals(mapOf("effort" to "low"), body["output_config"])
         assertEquals(SummaryPrompt.ASK_SYSTEM, body["system"])
         val messages = (body["messages"] as List<*>).map { it as Map<*, *> }

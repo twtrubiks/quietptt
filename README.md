@@ -48,6 +48,10 @@ Kotlin + Jetpack Compose，在 [claude.ai/code](https://claude.ai/code) 雲端 s
 - debug 版與 release 版差在哪：[`docs/debug-vs-release.md`](docs/debug-vs-release.md)
 - 之後可能會做：[`docs/ideas.md`](docs/ideas.md)
 
+## 其他平台
+
+- Linux 桌面：[ptt-desktop](https://github.com/twtrubiks/ptt-desktop)，輕量的 PTT 客戶端，保留 80×24 的 BBS 終端畫面
+
 ## Donation
 
 文章都是我自己研究內化後原創，如果有幫助到您，也想鼓勵我的話，歡迎請我喝一杯咖啡 :laughing:

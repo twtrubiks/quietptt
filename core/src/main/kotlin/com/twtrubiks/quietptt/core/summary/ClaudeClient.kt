@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit
  */
 enum class SummaryModel(val id: String, val label: String, val note: String, internal val fallbacks: Boolean) {
     HAIKU("claude-haiku-5-5", "Haiku 5.5", "最快、最便宜", fallbacks = false),
-    SONNET("claude-sonnet-5-5", "Sonnet 5.5", "速度與品質平衡", fallbacks = true),
-    OPUS("claude-opus-5-5", "Opus 5.5", "最仔細，也最貴、最慢", fallbacks = true),
+    SONNET("claude-sonnet-5-6", "Sonnet 5.6", "速度與品質平衡", fallbacks = true),
+    OPUS("claude-opus-5-6", "Opus 5.6", "最仔細，也最貴、最慢", fallbacks = true),
 }
 
 /** 模型花多少力氣想（設定頁挑，預設 [MEDIUM]）：越高想得越久、越貴。[id] 是 API 的 `output_config.effort`。 */

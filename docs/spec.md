@@ -852,8 +852,9 @@ BePTT 7.2.9 認的提示字也一樣。`MailWriteTest` 的畫面是照原始碼�
   - HTTP 不是 2xx：401「API key 不對或已經失效」、403、404（找不到模型）、413、429（用量或額度）、5xx 各說成一句白話，後面附狀態碼與 API 自己的訊息
   - 取消（停止、離開文章）會把連線關掉
   - core 沒有 JSON 套件：`summary/Json.kt` 自己寫字串跳脫與一個小的解析器
-- 模型與 effort 在設定頁選（見「設定」）：`SummaryModel`（Haiku 5.5／Sonnet 5.5／Opus 5.5，預設 Sonnet）、
-  `SummaryEffort`（低／中／高，預設中）
+- 模型與 effort 在設定頁選（見「設定」）：`SummaryModel`（Haiku 5.5／Sonnet 5.6／Opus 5.6，預設 Sonnet）、
+  `SummaryEffort`（低／中／高，預設中）。Opus 5.6 要求 API 帳號的資料保留 30 天：設成零保留（zero data retention）的組織會回 HTTP 400，
+  摘要頁照樣顯示 API 自己的訊息，換別的模型就好
 - API key（`ClaudeKey`）：跟密碼一樣用 AndroidKeyStore 的金鑰加密，存 SharedPreferences `claude`，不備份、不隨換機傳輸（`data_extraction_rules.xml`）。
   解不開（KeyStore 的金鑰被系統清掉）時摘要會說「讀不到 API key，請到設定重新填」
 - 測試：`ClaudeClientTest` 對著 MockWebServer（送出去的請求、串流接成摘要、追問帶著文章與前面的問答、各種失敗、取消），不連真的 API；`ClaudeKeyTest`
@@ -889,7 +890,7 @@ BePTT 7.2.9 認的提示字也一樣。`MailWriteTest` 的畫面是照原始碼�
   - 連線與登入：連線方式（SSH／WebSocket）、背景多久後斷線（2／5／10 分鐘，預設 2 分鐘，見「前景與背景」）、記住帳號與密碼、自動登入、重複登入時刪除其他連線（預設開；這兩個見「登入」）
   - 發文：文末加上「Sent from QuietPTT」（預設開，見「發文」）、文末文字（見「發文」）、沒選分類時提醒（預設開，見「發文」）、預設內文（見「發文」）、預設簽名檔（見「發文」）
   - 水球：呼叫器（見下面「呼叫器」；沒登入整列變淡）、收到水球時提醒（預設開，見「水球」）
-  - AI 摘要（見「AI 摘要」）：Claude API key（右邊寫「已設定」或「沒有設」）、摘要用的模型（預設 Sonnet 5.5）、思考程度（effort，預設中）
+  - AI 摘要（見「AI 摘要」）：Claude API key（右邊寫「已設定」或「沒有設」）、摘要用的模型（預設 Sonnet 5.6）、思考程度（effort，預設中）
   - 資料：清除搜尋紀錄（見「看板裡搜尋」；沒有紀錄時整列變淡、按不下去）
   - 帳號：登出（登入著才有，說明寫「目前登入：帳號」）、忘記所有帳號與密碼（紅字）
   - 關於
