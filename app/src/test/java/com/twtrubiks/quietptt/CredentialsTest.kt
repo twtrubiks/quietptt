@@ -117,9 +117,10 @@ class CredentialsTest {
         assertEquals(1_000L, credentials.lastLogin("abc"))
         assertEquals(listOf("abc", "first"), credentials.loadAll().map { it.name })
     }
+}
 
-    private object FakeBox : PasswordBox {
-        override fun seal(text: String) = "sealed:" + text.reversed()
-        override fun open(encoded: String) = encoded.removePrefix("sealed:").reversed()
-    }
+/** 看得出來有沒有加密過的假盒子（[ConnectionTest] 也用）。 */
+internal object FakeBox : PasswordBox {
+    override fun seal(text: String) = "sealed:" + text.reversed()
+    override fun open(encoded: String) = encoded.removePrefix("sealed:").reversed()
 }

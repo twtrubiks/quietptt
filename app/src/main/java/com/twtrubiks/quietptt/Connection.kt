@@ -61,7 +61,7 @@ sealed interface ConnectionState {
  * - 在背景期間連線先被系統或 PTT 關掉（關螢幕進 Doze 常常幾分鐘內就死），也算「因為退到背景才斷的」；
  *   回到前景之後 [RESUME_GRACE_MS] 內才發現死掉的（TCP 半開，第一次送鍵才知道）一樣算
  * - 回到前景時，如果是因為退到背景才斷的、而且記得密碼，自動重新登入（[ConnectionState.Online.resumed]，頁面留在原地）；
- *   其他原因斷的回登入頁
+ *   其他原因斷的回登入頁。每次回到前景最多自動重登一次：重登的那條又斷了就停在登入頁，不一直試（PTT 會把登入太多次的帳號暫停）
  * - 打開 App（這個 process 第一次到前景）時，[autoLogin] 開著又記得上次那組的密碼，就直接登入（[loginOnLaunch]，BePTT 的「自動登入主帳號」）
  * - 這兩種自動登入（[loginAutomatically]）一開始就在主執行緒把狀態改成連線中（[ConnectionState.Connecting.automatic]），
  *   打開 App、回到前景畫的第一格就是連線畫面，不會先閃一下登入頁
@@ -79,6 +79,8 @@ class Connection(
     private val kickOtherLogins: () -> Boolean,
     /** 設定裡的「背景多久後斷線」（毫秒）；每次退到背景時讀一次。 */
     private val backgroundGraceMs: () -> Long = { BACKGROUND_GRACE_MS },
+    /** 現在的時刻（毫秒，只拿來算差多久）；測試換成自己的。 */
+    private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val newTransport: () -> Transport,
 ) {
     /**
@@ -97,7 +99,7 @@ class Connection(
     // 「背景斷的、要自動重登」用 compareAndSet 搶：剛回前景的那一刻連線也剛好斷掉時，兩邊都會叫 resumeIfDropped，只能登入一次
     private val droppedInBackground = AtomicBoolean(false)
     @Volatile private var inBackground = false
-    /** 回到前景的時刻（`SystemClock.elapsedRealtime`）；0 是還沒退過背景。 */
+    /** 回到前景的時刻（[clock]）；0 是還沒退過背景，或現在這條連線是回到前景之後才登入的。 */
     @Volatile private var resumedAt = 0L
     /** 這個 process 到過前景了沒：打開 App 的自動登入只在第一次做（主執行緒讀寫）。 */
     private var launched = false
@@ -228,6 +230,8 @@ class Connection(
         }
         when (result) {
             is LoginResult.Success -> {
+                // 這條是現在才登入的，再斷就不是「在背景時死的」：不歸零的話 PTT 一登入就斷線時，回前景 15 秒內會一直自動重登
+                resumedAt = 0L
                 this.session = session
                 credentials.save(account, if (remember) password else null)
                 _state.value = ConnectionState.Online(session, account, resumed)
@@ -260,7 +264,7 @@ class Connection(
             if (this@Connection.session === session) {
                 this@Connection.session = null
                 if (_state.value is ConnectionState.Online) {
-                    val justResumed = resumedAt != 0L && SystemClock.elapsedRealtime() - resumedAt < RESUME_GRACE_MS
+                    val justResumed = resumedAt != 0L && clock() - resumedAt < RESUME_GRACE_MS
                     if (inBackground || justResumed) {
                         droppedInBackground.set(true)
                         _state.value = ConnectionState.Offline("在背景時連線中斷")
@@ -324,33 +328,43 @@ class Connection(
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStop(owner: LifecycleOwner) {
-                    inBackground = true
+                    enteredBackground()
                     onForeground(false)
-                    backgroundTimer?.cancel()
-                    val graceMs = backgroundGraceMs()
-                    backgroundTimer = scope.launch {
-                        delay(graceMs)
-                        if (session != null) {
-                            droppedInBackground.set(true)
-                            disconnect("退到背景超過 ${graceMs / 60_000} 分鐘，已斷線")
-                        }
-                    }
                 }
 
                 override fun onStart(owner: LifecycleOwner) {
-                    backgroundTimer?.cancel()
-                    if (inBackground) resumedAt = SystemClock.elapsedRealtime()
-                    inBackground = false
-                    if (!launched) {
-                        launched = true
-                        loginOnLaunch()
-                    } else {
-                        resumeIfDropped()
-                    }
+                    enteredForeground()
                     onForeground(true)
                 }
             },
         )
+    }
+
+    /** 整個 App 退到背景：開始算多久之後斷線。主執行緒叫。 */
+    internal fun enteredBackground() {
+        inBackground = true
+        backgroundTimer?.cancel()
+        val graceMs = backgroundGraceMs()
+        backgroundTimer = scope.launch {
+            delay(graceMs)
+            if (session != null) {
+                droppedInBackground.set(true)
+                disconnect("退到背景超過 ${graceMs / 60_000} 分鐘，已斷線")
+            }
+        }
+    }
+
+    /** 整個 App 到了前景：第一次是打開 App（[loginOnLaunch]），之後是從背景回來（[resumeIfDropped]）。主執行緒叫。 */
+    internal fun enteredForeground() {
+        backgroundTimer?.cancel()
+        if (inBackground) resumedAt = clock()
+        inBackground = false
+        if (!launched) {
+            launched = true
+            loginOnLaunch()
+        } else {
+            resumeIfDropped()
+        }
     }
 
     companion object {
