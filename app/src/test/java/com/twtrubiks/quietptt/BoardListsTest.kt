@@ -53,6 +53,19 @@ class BoardListsTest {
     }
 
     @Test
+    fun remembersTheLatestStateSeenInSearchResultsUntilTheBoardTakesIt() {
+        val lists = BoardLists()
+        val unread = row(1, "甲").copy(mark = '+')
+        lists.saw("me", "MobileComm", listOf(unread, row(2, "乙")))
+        // 讀過了：序號是搜尋結果裡的，換成別的也是同一篇
+        lists.saw("me", "mobilecomm", listOf(unread.copy(index = 3).asRead()))
+        assertEquals(listOf("乙" to null, "甲" to null), lists.seen("me", "MobileComm", forget = false).map { it.title to it.mark })
+        assertEquals(emptyList<ArticleSummary>(), lists.seen("other", "MobileComm", forget = false))
+        assertEquals(2, lists.seen("me", "MobileComm", forget = true).size)
+        assertEquals(emptyList<ArticleSummary>(), lists.seen("me", "MobileComm", forget = false))
+    }
+
+    @Test
     fun countsWritesPerBoardIgnoringCase() {
         val lists = BoardLists()
         assertEquals(0, lists.writes("MobileComm"))

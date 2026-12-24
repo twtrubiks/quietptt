@@ -270,6 +270,20 @@ class SessionTest {
     }
 
     @Test
+    fun aSuspendedLoginSaysWhyRightAway() = runBlocking {
+        // 真機：登入太多次。PTT 不收鍵、過一陣子才關連線，不要等到逾時
+        val ptt = loginServer(afterPassword = {
+            show("[PTT DDoS/BOT 偵測系統]\n帳號 someone 有疑似不當連續登入行為所以暫停連線，約 57 分鐘後恢復。\n\n紀錄：最近1小時內登入41次")
+        })
+        val session = connections.connect(ptt)
+        val started = System.currentTimeMillis()
+        val result = session.login("someone", PASSWORD) as LoginResult.Failed
+        assertTrue(result.message, result.message.startsWith(Session.LOGIN_SUSPENDED) && result.message.contains("約 57 分鐘後恢復"))
+        assertTrue("等太久", System.currentTimeMillis() - started < 5_000)
+        assertEquals("不要對它按鍵", listOf("someone\r", "$PASSWORD\r"), ptt.received)
+    }
+
+    @Test
     fun noPasswordPromptIsAFailureNotAnException() = runBlocking {
         val ptt = FakePtt(LOGIN) // 送什麼都不回
         val session = connections.connect(ptt)

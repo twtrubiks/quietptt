@@ -1,6 +1,7 @@
 package com.twtrubiks.quietptt.core.terminal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +21,22 @@ class TerminalTest {
         assertEquals("world", screen.line(1).trimEnd())
         assertEquals(1, screen.cursorRow)
         assertEquals(5, screen.cursorCol)
+    }
+
+    @Test
+    fun aSynchronizedUpdateIsDrawingUntilItsEnd() {
+        // pttbbs `io.c`：一次更新包在 ESC [?2026h … ESC [?2026l 裡
+        assertFalse(terminal.drawing)
+        feed("\u001b[?2026h\u001b[Hhello")
+        assertTrue(terminal.drawing)
+        feed("\u001b[2;1Hworld\u001b[?20")
+        assertTrue(terminal.drawing)
+        feed("26l")
+        assertFalse(terminal.drawing)
+        assertEquals("world", terminal.snapshot().line(1).trimEnd())
+        // 別的私有模式（藏游標）不算
+        feed("\u001b[?25l")
+        assertFalse(terminal.drawing)
     }
 
     @Test

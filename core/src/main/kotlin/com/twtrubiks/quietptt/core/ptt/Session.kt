@@ -87,8 +87,10 @@ class MailUnconfirmedException(cause: Throwable) :
  * 每收到一段就更新 [screens]，[page] 是最新畫面辨識的結果。
  *
  * 等畫面的規則：送出按鍵之後，先等畫面**變了**（不拿按之前的畫面當答案），再等它 [QUIET_MS] 內不再變（畫面是一段一段送來的）。
+ * 一次更新還沒收完的畫面（[Terminal.drawing]）不發出來，所以看到的都是 PTT 畫完的，不會是半新半舊的。
  * 進我的最愛、進看板、開文章這些「走到某一頁」的操作一次只跑一個（[navigation]），而且從現在的畫面出發，
- * 已經在那一頁就不按鍵，所以重進同一頁、轉螢幕都不會多按。
+ * 已經在那一頁就不按鍵，所以重進同一頁、轉螢幕都不會多按。做到一半被取消（使用者返回、點了別的）時鍵可能已經送出去了：
+ * 下一個操作先等那個鍵的回應（[navigate]），不從按之前的畫面出發。
  */
 class Session(
     private val transport: Transport,
@@ -109,6 +111,15 @@ class Session(
 
     /** 上一次等到的畫面（已經確定畫完了）；畫面還是它的話，[awaitPage] 不用再等一次安靜。 */
     @Volatile private var settled: Screen? = null
+
+    /** 送出去的鍵，還沒有人等到它的回應：[screen] 是送之前的畫面。 */
+    private class Sent(val screen: Screen) {
+        private val at = System.nanoTime()
+        val elapsedMs: Long get() = (System.nanoTime() - at) / 1_000_000
+    }
+
+    /** 最後一次送的鍵，等到畫面（[awaitPageLoop]）就清掉。操作做到一半被取消、終端畫面打的字會留著：下一個 [navigate] 先等它（[awaitAnswer]）。 */
+    @Volatile private var unanswered: Sent? = null
 
     /** 登入用的代號（[login] 記下來）：在使用者名單上找自己那一列用（[pager]）。 */
     @Volatile private var account: String? = null
@@ -139,9 +150,12 @@ class Session(
     private val _received = MutableStateFlow(0L)
 
     /** 終端現在停著的搜尋結果是哪一次搜的（只有這裡會按鍵搜尋）；在整個列表上就是 null。 */
-    private var currentSearch: ArticleSearch? = null
+    @Volatile private var currentSearch: ArticleSearch? = null
 
-    /** 現在開著的文章對過是列表上哪一列（[goToArticle]）：標題改過的，標頭對不上，不要每次都退出去再看一次。離開文章就清掉（[awaitPageLoop]）。 */
+    /**
+     * 現在開著的文章對過是列表上哪一列（[goToArticle]）：標題改過的，標頭對不上；翻到後面的頁看不到標頭。
+     * 離開文章就清掉（[awaitPageLoop]）；使用者自己在終端畫面打了字，開著的可能換成別篇了，也清掉（[typeInTerminal]）。
+     */
     @Volatile private var verified: ArticleSummary? = null
 
     /** 最新的畫面；畫面每變一次就發一次（每次都是新的物件，`!==` 就是變了）。 */
@@ -174,7 +188,8 @@ class Session(
                 while (true) {
                     val bytes = transport.read() ?: break
                     terminal.feed(bytes)
-                    val ball = publish(terminal.snapshot())
+                    // 一次更新拆成好幾段到：等收完才換畫面。後面一直沒來的話，連線關掉時（下面的 finally）才發出去
+                    val ball = if (terminal.drawing) null else publish(terminal.snapshot())
                     // 順序：先記「剛收到水球」、再加收到幾段、最後才發水球。[sendPastWaterBall] 看到「有回東西」時，回的是不是新的水球已經記好了；
                     // 收水球的人一拿到水球就送鍵的話，這一段也已經算進去了，不會被當成 PTT 對那個鍵的回應
                     if (ball != null) waterBallWaiting = true
@@ -224,6 +239,7 @@ class Session(
 
     private suspend fun write(text: String) {
         if (_closed.value) throw SessionClosedException()
+        unanswered = Sent(_screens.value)
         try {
             transport.write(Big5Uao.encode(text))
         } catch (e: CancellationException) {
@@ -231,6 +247,13 @@ class Session(
         } catch (e: Exception) {
             throw SessionClosedException(e)
         }
+    }
+
+    /** 使用者在終端畫面打的鍵：之後開著的可能是別篇文章、別的搜尋結果，下次要重新對過（[verified]）、重搜一次（[currentSearch]）。 */
+    suspend fun typeInTerminal(keys: String) {
+        verified = null
+        currentSearch = null
+        send(keys)
     }
 
     /**
@@ -302,6 +325,7 @@ class Session(
                 val quietMs = quietFor(page)
                 if (quietMs <= 0 || withTimeoutOrNull(quietMs) { nextScreen(current) } == null) {
                     settled = current
+                    unanswered = null
                     if (page !is Page.ArticleView) verified = null
                     ScreenParser.newMail(page)?.let { _newMail.value = it }
                     return page
@@ -333,7 +357,7 @@ class Session(
             } catch (e: SessionClosedException) {
                 LoginResult.Failed(withScreenText("PTT 把連線關掉了", _screens.value), _screens.value)
             } catch (e: UnexpectedScreenException) {
-                LoginResult.Failed(e.message ?: "登入的畫面跟預期的不一樣", e.screen)
+                LoginResult.Failed(withScreenText(e.message ?: "登入的畫面跟預期的不一樣", e.screen), e.screen)
             }
         }
 
@@ -359,6 +383,8 @@ class Session(
      * - 沒有聯絡信箱、或要更新聯絡信箱（`check_register` → `change_contact_email`：標題「E-Mail」「E-Mail 認證」要打信箱）
      * - 異常發文確認的問卷（`check_bad_clients`：標題「安全系統 / 異常發文確認」）
      * - 信箱遠超出上限（`check_mailbox_quota` 的 `chkmailbox_tidy_limit`：「您保存信件數目 N 遠超出上限 M, 請整理」，整理到上限以下才放行）
+     * - 登入太多次被暫停（「[PTT DDoS/BOT 偵測系統] 帳號 … 暫停連線，約 57 分鐘後恢復。」，真機；logind 的 `activity_resume` 清掉畫面印出來，
+     *   不收鍵，過一陣子才關連線）：把那段字接在後面，裡面有要等多久。認「偵測系統」
      */
     private fun loginBlocker(screen: Screen): String? {
         val first = screen.lines.first().trim()
@@ -367,6 +393,7 @@ class Session(
             first.startsWith("【") && first.contains("E-Mail") -> LOGIN_NEEDS_EMAIL
             first.contains("異常發文確認") -> LOGIN_NEEDS_ANSWERS
             screen.lines.any { it.contains("遠超出上限") } -> MAILBOX_OVER_LIMIT
+            screen.lines.any { it.contains("偵測系統") } -> withScreenText(LOGIN_SUSPENDED, screen)
             else -> null
         }
     }
@@ -1058,12 +1085,18 @@ class Session(
      *
      * [row] 是列表上那一列：序號會位移（搜尋結果重算、人少的板刪文不留那列），照舊序號開會開到別篇。所以打開之後拿標頭對
      * （[ArticleHeader.matches]，不用多一次來回），對不上就退回列表看那一列（[moveTo]）：是那篇就再進去（改過標題的，標頭還是舊的），
-     * 不是就在附近找。已經開著的文章也對（上一頁還沒退出去就點了另一篇）；不在第一頁看不到標頭，就當它是。
+     * 不是就在附近找。已經開著的文章也對（上一頁還沒退出去就點了另一篇、在終端畫面自己開了別篇）；不在第一頁看不到標頭，
+     * 沒對過（[verified]）的先按 Home 回到開頭再對。
      */
     private suspend fun goToArticle(board: String, article: ArticleRef, search: ArticleSearch?, row: ArticleSummary?): Page.ArticleView {
         var now = awaitQuiet()
         if (now is Page.ArticleView) {
-            if (row == null || now.progress.firstLine > 1 || verified?.isSameArticle(row) == true || now.isOf(row)) return now
+            if (row == null || verified?.isSameArticle(row) == true) return now
+            if (now.progress.firstLine > 1) now = pressPage(Keys.HOME, now) { it.progress.firstLine <= 1 }
+            if (now.isOf(row)) {
+                verified = row
+                return now
+            }
             now = press(Keys.LEFT, now) { it !is Page.Unknown }
         }
         // 剛剛等過畫面安靜了，進板不用再等一次（省 QUIET_MS）
@@ -1896,7 +1929,40 @@ class Session(
     /** 拿掉送給 PTT 會出事的控制字元（Esc 會被當成按鍵、Ctrl 字母是編輯器的指令）；只留 Tab。 */
     private fun clean(text: String): String = text.filterNot { it < ' ' && it != '\t' }
 
-    private suspend fun <T> navigate(block: suspend () -> T): T = withContext(dispatcher) { navigation.withLock { block() } }
+    /** 一次只跑一個操作。上一個做到一半被取消的話，先收拾好（[awaitAnswer]、[cancelSearchPrompt]）再開始。 */
+    private suspend fun <T> navigate(block: suspend () -> T): T = withContext(dispatcher) {
+        navigation.withLock {
+            awaitAnswer()
+            cancelSearchPrompt()
+            block()
+        }
+    }
+
+    /**
+     * 鍵送出去了、還沒等到回應（上一個操作被取消，或使用者剛在終端畫面打了字）：等畫面變了才往下走。
+     * 不等的話會從按之前的畫面出發：左鍵還沒回來又送一個左鍵，就多退一層、退出看板，後面的「序號 Enter」打進主選單。
+     * 有些鍵 PTT 一個字都不回，所以從送出去起最多等 [SHORT_TIMEOUT_MS]。
+     */
+    private suspend fun awaitAnswer() {
+        val sent = unanswered ?: return
+        val left = SHORT_TIMEOUT_MS - sent.elapsedMs
+        if (left > 0) withTimeoutOrNull(left) { nextScreen(sent.screen) }
+    }
+
+    /**
+     * 停在文章列表的搜尋輸入框（按了搜尋、還沒打關鍵字就被取消）：Ctrl-C 取消（pttbbs `vtuikit.c` 的 `vgetstring` 清掉打了的字、
+     * `ask_filter_predicate` 看到是空的就重畫列表）。不取消的話，之後的「序號 Enter」、左鍵都打進輸入框。
+     */
+    private suspend fun cancelSearchPrompt() {
+        val page = awaitQuiet()
+        if (page is Page.ArticleList && page.asksSearch()) press(Keys.ctrl('C'), page) { it is Page.ArticleList && !it.asksSearch() }
+    }
+
+    /** 最下面一列是搜尋的提示：[SearchKind.prompt]，在搜尋結果裡再搜是「增加條件 …: 」（`ask_filter_predicate`）。 */
+    private fun Page.ArticleList.asksSearch(): Boolean {
+        val bottom = screen.lines.last()
+        return bottom.startsWith("增加條件") || SearchKind.entries.any { bottom.startsWith(it.prompt) }
+    }
 
     private suspend fun goToFavorites(): Page.Favorites {
         var page = awaitQuiet()
@@ -1941,7 +2007,7 @@ class Session(
      * 要搜尋而現在是整個列表就搜一次。找不到回 null（這時終端已經按掉訊息、回到整個列表）。
      *
      * 哪個搜尋還留在終端上只記在 [currentSearch]（畫面上看不出搜的是什麼）：看到整個列表就清掉。
-     * 使用者在終端畫面自己搜了別的東西，這裡會以為還是原來那次；下一次走到整個列表就對回來了。
+     * 使用者在終端畫面打過字也清掉（[typeInTerminal]）：可能自己搜了別的，退出來重搜一次。
      */
     private suspend fun goToList(board: String, search: ArticleSearch?, from: Page? = null): Page.ArticleList? {
         var list = goToBoard(board, from)
@@ -2861,6 +2927,7 @@ class Session(
         const val LOGIN_NEEDS_AGREEMENT = "PTT 的使用者條款更新了，要你本人看過、同意才能繼續：請先用其他客戶端登入一次同意條款，再回來用 App"
         const val LOGIN_NEEDS_EMAIL = "PTT 要你先填（或更新）聯絡信箱才能繼續：請先用其他客戶端登入一次填好，再回來用 App"
         const val LOGIN_NEEDS_ANSWERS = "PTT 要你先回答「異常發文確認」的問題才能繼續：請先用其他客戶端登入一次回答，再回來用 App"
+        const val LOGIN_SUSPENDED = "PTT 暫停了這個帳號的登入，請等時間到了再試，這段時間一直重試可能會更久"
         const val MAILBOX_OVER_LIMIT = "信箱的信超過上限，PTT 要先整理（刪掉一些信）才讓你繼續：App 不能刪信，請到終端畫面或用其他客戶端整理信箱"
 
         /** 帳號開了兩階段驗證（2FA）：App 不支援，登入停在 PTT 問驗證碼的地方。 */

@@ -158,11 +158,14 @@ fun ArticleScreen(
     signedAs: String? = null,
 ) {
     val key = Triple(board, article, search)
+    val boardLists = LocalContext.current.container.boardLists
     // 列表上那一列：每個動作都帶著它，序號位移了 Session 才找得到這一篇、不會動到別篇。改了標題要跟著換（[changeTitle]）
     var row by remember(session, key) { mutableStateOf(preview) }
     var text by remember(session, key) { mutableStateOf<ArticleText?>(null) }
     val navigation = rememberNavigation(session, key) {
         text = ArticleText.EMPTY + openArticle(board, article, search, row)
+        // 打開就算讀過了：退回看板時那一列不用等 PTT 重列（終端可能停在別頁，等不到）
+        row?.let { boardLists.saw(account, board, listOf(it.asRead())) }
     }
     // 一次只讀一頁：往下捲接下一頁、補中間缺的、到底、檢查新推文共用
     var loading by remember(session, key) { mutableStateOf(false) }

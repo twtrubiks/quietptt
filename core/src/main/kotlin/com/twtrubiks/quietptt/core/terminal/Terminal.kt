@@ -10,6 +10,9 @@ package com.twtrubiks.quietptt.core.terminal
  *
  * 全形字的兩個 byte 中間可能夾跳脫序列（PTT 的彩色 ANSI 常這樣，一個字左右兩半不同色），
  * 所以 lead byte 先記著（[pendingLead]），等 trail byte 來才落字，顏色用後半的。
+ *
+ * PTT 把一次畫面更新用「同步輸出」包起來：開頭 `ESC [?2026h`、畫完 `ESC [?2026l`（pttbbs `io.c` 的 `DEC2026_BSU`、`DEC2026_ESU`，
+ * 64 bytes 以上的更新才包；真機錄到的）。網路把回應拆成好幾段時，中間的畫面是半新半舊的：[drawing] 說現在是不是在中間。
  */
 class Terminal(rows: Int = Screen.ROWS, cols: Int = Screen.COLS) {
     val buffer = ScreenBuffer(rows, cols)
@@ -21,6 +24,10 @@ class Terminal(rows: Int = Screen.ROWS, cols: Int = Screen.COLS) {
     private var pendingLead = -1
     private var attr = Attr.DEFAULT
     private var oscLength = 0
+    private var synchronizing = false
+
+    /** 一次更新還沒收完（`ESC [?2026h` 到 `ESC [?2026l` 之間，或停在一個跳脫序列中間）：這時的 [snapshot] 是畫到一半的，不要拿來用。 */
+    val drawing: Boolean get() = synchronizing || state == State.ESC || state == State.CSI
 
     fun feed(bytes: ByteArray) {
         for (b in bytes) feed(b.toInt() and 0xFF)
@@ -110,7 +117,11 @@ class Terminal(rows: Int = Screen.ROWS, cols: Int = Screen.COLS) {
 
     private fun csi(final: Char) {
         val raw = params.toString()
-        if (raw.startsWith("?")) return // 私有模式（游標顯示之類的）不影響畫面
+        if (raw.startsWith("?")) {
+            // 私有模式（游標顯示之類的）不影響畫面；同步輸出記下來（[drawing]）
+            if (raw == SYNCHRONIZED_OUTPUT && (final == 'h' || final == 'l')) synchronizing = final == 'h'
+            return
+        }
         val nums = raw.split(';').map { it.toIntOrNull() }
         fun n(i: Int, default: Int = 1): Int = nums.getOrNull(i)?.takeIf { it > 0 } ?: default
         when (final) {
@@ -150,6 +161,8 @@ class Terminal(rows: Int = Screen.ROWS, cols: Int = Screen.COLS) {
     }
 
     private companion object {
+        const val SYNCHRONIZED_OUTPUT = "?2026"
+
         /** OSC 最長吃多少 byte 還沒看到結尾就放棄（網址很長也不會超過這個）。 */
         const val MAX_OSC = 4096
     }

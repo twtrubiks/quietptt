@@ -4,7 +4,7 @@
 
 ## JVM 測試（主要的測試）
 
-- `core/src/test/`：`Big5UaoTest`、`TerminalTest`（跳脫序列、全形字、夾在字中間的顏色、捲動）、`ScreenParserTest`（吃 fixture）
+- `core/src/test/`：`Big5UaoTest`、`TerminalTest`（跳脫序列、全形字、夾在字中間的顏色、捲動、同步輸出）、`ScreenParserTest`（吃 fixture）
 - `core/src/test/.../transport/FakePtt`：用 `mockwebserver3` 開的假 ws.ptt.cc。連上送第一個畫面，之後照收到的 frame 換畫面（畫面是 fixture 文字，
   送出前用 CUP 一列一列定位、編成 Big5-UAO）。`received` 記下 App 送的每一個 frame（`Session.send` 一次一個 frame）
   - 連假 PTT 一律用 `core/src/test/.../ptt/FakeConnections`（每個測試類別一個，`@After` 叫 `close()`）：`connect` 連上之後**等到第一個畫面**才回來。
@@ -15,6 +15,8 @@
   - `SessionTest`：登入流程（提示疊在同一畫面、重複登入答 y 只答一次、密碼錯、過場畫面不按 Enter、斷線馬上失敗）與走到各頁按了哪些鍵、
     整篇文章一頁一頁翻（真機錄的 7 頁）。假 PTT 的畫面是真機錄的 fixture，按鍵反應照真機；每次回應都慢 300 ms（比 `QUIET_MS` 久），
     確定 Session 不會拿按鍵之前的畫面當答案
+  - `ListShiftTest`：對著會位移的假看板（`ShiftingBoard`）：別人刪文、搜尋結果重算、回應分兩段到、鍵還沒回應就被取消、在終端畫面換了別篇，
+    開文章、推文、刪文都不落到別篇
   - `ArticleReplayTest`：重播真機錄影（`recordings/article-pages.txt`），每頁認得出來、網址的 OSC 8 不變亂碼、接起來是整篇
   - `MailWriteTest`：寄信、回信（`sendMail`／`replyMail`）的畫面辨識與按鍵：先查收件人（PTT 會補成別人的不寄）、私人信件區用上下鍵選「站內寄信」、
     收不到／今日免費額度用完（答 n）、存檔之後沒寄出去與認不出來（可能寄出去了）、回信的採用原標題／新標題／引用原文、信箱變了、系統信、帳號被重新註冊。

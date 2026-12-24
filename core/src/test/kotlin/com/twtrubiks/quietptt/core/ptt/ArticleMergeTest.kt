@@ -36,6 +36,25 @@ class ArticleMergeTest {
     }
 
     @Test
+    fun whatWasSeenElsewhereUpdatesMarksAndPushCounts() {
+        val board = listOf(row(100, push = 1).copy(mark = '+'), row(101, push = 2).copy(mark = '+'), row(null, push = 3, title = "第 100 篇").copy(mark = 'M'))
+        // 搜尋結果的序號是第幾筆；同一篇的置底文是分開的一份
+        val seen = listOf(row(1, push = 9, title = "第 100 篇").copy(mark = '+'), row(1, push = 9, title = "第 100 篇"), row(2, title = "R: 第 101 篇"))
+        assertEquals(listOf(null to 9, '+' to 2, 'M' to 3), board.withStateOf(seen).map { it.mark to it.pushCount })
+        assertEquals(listOf(100, 101, null), board.withStateOf(seen).map { it.index })
+        // 同一個人同一天兩篇標題一樣：分不出讀的是哪篇
+        val twins = listOf(row(5, title = "一樣"), row(6, title = "一樣")).map { it.copy(mark = '+') }
+        assertEquals(twins, twins.withStateOf(listOf(row(1, title = "一樣"))))
+    }
+
+    @Test
+    fun aReadArticleKeepsTheModeratorsMark() {
+        // pttbbs `readdoent`
+        val read = mapOf('+' to null, '~' to null, null to null, 'M' to 'm', '=' to 'm', 'm' to 'm', 'S' to 's', '!' to '!', 'D' to 'D')
+        for ((mark, after) in read) assertEquals("$mark", after, row(1).copy(mark = mark).asRead().mark)
+    }
+
+    @Test
     fun aRetitledOrDeletedRowDoesNotShiftAnything() {
         val listed = listOf(row(5), row(6), row(7), row(8))
         val page = listOf(row(6, author = "-", title = "(本文已被刪除) [someone]"), row(7, push = 9, title = "改過"))

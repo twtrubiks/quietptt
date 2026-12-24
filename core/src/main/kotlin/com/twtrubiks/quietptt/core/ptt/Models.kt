@@ -73,6 +73,19 @@ data class ArticleSummary(
      * 列表太窄被切掉的標題也還是完整標題的一段，一樣搜得到。
      */
     val subject: String get() = title.replaceFirst(SUBJECT_MARK, "").trim()
+
+    /**
+     * 讀過之後 PTT 會怎麼列這一篇（pttbbs `readdoent`）：未讀「+」、讀過又有更新「~」變空白，
+     * 板主標記的「M」「=」變「m」，處理過的「S」變「s」。推文數不動。
+     */
+    fun asRead(): ArticleSummary = copy(
+        mark = when (mark) {
+            '+', '~' -> null
+            'M', '=' -> 'm'
+            'S' -> 's'
+            else -> mark
+        },
+    )
 }
 
 /** 列表上標題前面的記號（[ArticleSummary.subject]）。後面一定接空白：「轉職…」這種標題不是轉錄。 */
@@ -112,6 +125,20 @@ fun ArticleSummary.isSameArticle(other: ArticleSummary): Boolean = sameWriting(o
 /** 作者與日期一樣、都沒被刪：標題不一樣的話，可能是改過標題，也可能是同一個人同一天的另一篇。 */
 internal fun ArticleSummary.sameWriting(other: ArticleSummary): Boolean =
     !deleted && !other.deleted && author.equals(other.author, ignoreCase = true) && date == other.date
+
+/**
+ * 在別的地方看到的這個板的文章（[seen]：搜尋結果列的、剛讀過的）比較新：同一篇的記號（讀過了沒）與推文數換成那邊的。
+ * 搜尋結果的序號是結果裡的第幾筆，所以不比序號，比作者、日期、標題；一般文章對一般文章、置底文對置底文（記號與推文數是分開的兩份）。
+ * 列表上有兩篇都對得上（同一個人同一天發了兩篇標題一樣的）分不出是哪篇，不動。
+ */
+fun List<ArticleSummary>.withStateOf(seen: List<ArticleSummary>): List<ArticleSummary> {
+    fun ArticleSummary.isListedAs(other: ArticleSummary) =
+        (index == null) == (other.index == null) && sameWriting(other) && title == other.title
+    return map { article ->
+        val latest = seen.lastOrNull { it.isListedAs(article) }
+        if (latest == null || count { it.isListedAs(article) } > 1) article else article.copy(mark = latest.mark, pushCount = latest.pushCount)
+    }
+}
 
 /**
  * 終端上那一頁 [more] 併進目前列出來的（App 的列表：進板、從文章退回來、重整、載入更早的都用它）。併不進來回 null：

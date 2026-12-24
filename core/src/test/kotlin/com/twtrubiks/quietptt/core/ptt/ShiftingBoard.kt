@@ -6,11 +6,12 @@ import com.twtrubiks.quietptt.core.transport.FakePtt
 
 /**
  * 序號會位移的假看板：人少的板刪文不留「-」那列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`），後面的往前移一號。
- * 照原始碼會的鍵：序號 Enter（比最後一篇大的不動）、Enter、左鍵、PgUp、End、Ctrl-L、`d`、`X`、`T`，作者搜尋（`a`）。
+ * 照原始碼會的鍵：序號 Enter（比最後一篇大的不動）、Enter、左鍵、PgUp、End、Ctrl-L、`d`、`X`、`T`，作者搜尋（`a`，Ctrl-C 取消）；
+ * 文章裡的 PgDn、Home、End。整個列表上按左鍵就退出看板（[left]），回到主選單，之後打什麼都不理。
  * 測試在兩次按鍵之間改 [posts]，就是別人刪文、發文；列表每按一個鍵重讀一次。
  */
 class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
-    data class Post(val author: String, val title: String, val date: String = "12/22", val headerTitle: String = title, val pushes: List<String> = emptyList())
+    data class Post(val author: String, val title: String, val date: String = "12/22", val headerTitle: String = title, val pushes: List<String> = emptyList(), val pages: Int = 1)
 
     /** 看板上現在的文章，第 1 篇起。 */
     @Volatile var posts: List<Post> = posts
@@ -20,11 +21,24 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
     private var cursor = posts.size
     private var opened: Post? = null
 
+    /** 打開的文章翻到第幾頁。 */
+    private var page = 1
+
+    /** 退出看板、回到主選單了：多按了左鍵。 */
+    @Volatile var left = false
+        private set
+
+    /** 每次回應之前等多久（手機網路的來回時間）。 */
+    @Volatile var lagMs = 0L
+
     /** 最下面一列的提示：輸入到哪一步。 */
     private var prompt: String? = null
 
     /** 有給的話列表的回應切成兩段：前面這個比例先到，隔 [GAP_MS] 後半段才到（手機網路卡一下）。 */
     @Volatile var splitAt: Double? = null
+
+    /** 跟真的 PTT 一樣，每次更新用同步輸出（`ESC [?2026h` … `ESC [?2026l`）包起來；這時 [splitAt] 每一種畫面都切。 */
+    @Volatile var synchronized = false
 
     val ptt = FakePtt(screen()) { text -> onKeys(text) }
 
@@ -40,21 +54,25 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
             rest = rest.drop(key.length)
             press(key)
         }
+        if (lagMs > 0) Thread.sleep(lagMs)
         val bytes = FakePtt.render(screen()) + cursorMove()
-        val cut = splitAt?.takeIf { opened == null && prompt == null }
+        val cut = splitAt?.takeIf { synchronized || opened == null && prompt == null }
         if (cut == null) return sendRaw(bytes)
         // 跟真的一樣只重畫、不先清畫面：前半段到了，下面還是舊的
         val redraw = Big5Uao.encode(screen().lines().mapIndexed { row, line -> "\u001b[${row + 1};1H$line\u001b[K" }.joinToString("")) + cursorMove()
-        val at = (redraw.size * cut).toInt()
-        sendRaw(redraw.copyOfRange(0, at))
+        val sent = if (synchronized) "\u001b[?2026h".toByteArray() + redraw + "\u001b[?2026l".toByteArray() else redraw
+        val at = (sent.size * cut).toInt()
+        sendRaw(sent.copyOfRange(0, at))
         Thread.sleep(GAP_MS)
-        sendRaw(redraw.copyOfRange(at, redraw.size))
+        sendRaw(sent.copyOfRange(at, sent.size))
     }
 
     private fun press(key: String) {
         val asked = prompt
         val post = opened
         when {
+            left -> return
+            asked == "作者" && key == Keys.ctrl('C') -> prompt = null
             asked == "作者" -> { author = key.trim().ifEmpty { null }; prompt = null; cursor = listed.size }
             asked == "刪除" -> { if (key == "y\r") posts = posts - listed[cursor - 1]; prompt = null }
             asked == "標題" -> { retitle = key.removePrefix(Keys.ctrl('Y')).trim(); prompt = "確定" }
@@ -64,14 +82,17 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
             asked == "推文確定" -> { replace(post!!) { it.copy(pushes = it.pushes + typed.trim()) }; opened = null; prompt = null; typed = "" }
             post != null -> when (key) {
                 Keys.LEFT -> opened = null
+                Keys.PAGE_DOWN -> page = (page + 1).coerceAtMost(post.pages)
+                Keys.HOME -> page = 1
+                Keys.END -> page = post.pages
                 "X" -> prompt = "推文類型"
             }
-            key == Keys.LEFT -> if (author != null) { author = null; cursor = cursor.coerceAtMost(listed.size) }
+            key == Keys.LEFT -> if (author != null) { author = null; cursor = cursor.coerceAtMost(listed.size) } else left = true
             key == Keys.END -> cursor = listed.size
             key == Keys.UP -> cursor = (cursor - 1).coerceAtLeast(1)
             key == Keys.PAGE_UP -> cursor = (cursor - ROWS).coerceAtLeast(1)
             // 被刪的那列按 Enter 沒反應
-            key == "\r" -> opened = listed.getOrNull(cursor - 1)?.takeIf { it.author != "-" }
+            key == "\r" -> { opened = listed.getOrNull(cursor - 1)?.takeIf { it.author != "-" }; page = 1 }
             key == "a" -> prompt = "作者"
             key == "d" && author == null -> prompt = "刪除"
             key == "T" && author == null -> prompt = "標題"
@@ -90,9 +111,10 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
     }
 
     private fun cursorMove(): ByteArray =
-        if (opened == null && prompt == null) Big5Uao.encode("\u001b[${3 + (cursor - 1) % ROWS + 1};1H") else ByteArray(0)
+        if (opened == null && prompt == null && !left) Big5Uao.encode("\u001b[${3 + (cursor - 1) % ROWS + 1};1H") else ByteArray(0)
 
     private fun screen(): String {
+        if (left) return Fixtures.text("main-menu")
         val post = opened
         if (post != null) return article(post)
         val first = (cursor - 1) / ROWS * ROWS
@@ -125,12 +147,16 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
             "─".repeat(39),
             "這是「${post.title}」的內文",
         )
+        if (page > 1) {
+            val rows = (1..23).map { "「${post.title}」第 $page 頁第 $it 行" }
+            return (rows + "  瀏覽 第 $page/${post.pages} 頁 (${page * 100 / post.pages}%)  目前顯示: 第 ${(page - 1) * 22}~${page * 22} 行  (y)回應(X)推文 (←)離開").joinToString("\n")
+        }
         val body = (header + post.pushes.map { "推 someone: $it" }).let { it + List(23 - it.size) { "" } }
         val bottom = when (prompt) {
             "推文類型" -> "您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]? "
             "推文" -> "推 someone:${typed.trim()}"
             "推文確定" -> "推 someone:${typed.trim()}  確定[y/N]:"
-            else -> "  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~22 行  (y)回應(X)推文 (←)離開"
+            else -> "  瀏覽 第 1/${post.pages} 頁 (${100 / post.pages}%)  目前顯示: 第 01~22 行  (y)回應(X)推文 (←)離開"
         }
         return (body + bottom).joinToString("\n")
     }

@@ -6,12 +6,16 @@ import com.twtrubiks.quietptt.core.ptt.ArticleSummary
  * 看板上次列過的文章（[BoardScreen]：再進同一個板先列這份，PTT 走到最新那頁再併進來或換掉）。
  * **只在記憶體**，不存檔：App 的 process 結束就沒了。跟著帳號（未讀的「+」每個帳號不一樣）；
  * 最多記 [MAX_BOARDS] 個板（最久沒用的先丟），每個板留最新的 [MAX_ARTICLES] 篇一般文章與全部置底文。
- * 另外記每個板發文、回文了幾次（[wrote]）。搜尋結果不記（序號是結果裡的第幾筆，下次搜的不一定一樣）。主執行緒與背景都可能叫，所以加鎖。
+ * 另外記每個板發文、回文了幾次（[wrote]），和離開看板列表之後在別處看到的文章（[saw]）。
+ * 搜尋結果不記（序號是結果裡的第幾筆，下次搜的不一定一樣）。主執行緒與背景都可能叫，所以加鎖。
  */
 class BoardLists {
-    private val lists = object : LinkedHashMap<String, List<ArticleSummary>>(16, 0.75f, true) {
+    private class PerBoard : LinkedHashMap<String, List<ArticleSummary>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ArticleSummary>>): Boolean = size > MAX_BOARDS
     }
+
+    private val lists = PerBoard()
+    private val seen = PerBoard()
 
     /** [account] 上次列過的 [board]（板名不分大小寫）；沒列過回 null。 */
     @Synchronized
@@ -25,6 +29,24 @@ class BoardLists {
         if (numbered.isEmpty() && pinned.isEmpty()) return
         lists[key(account, board)] = numbered + pinned
     }
+
+    /**
+     * 在搜尋結果或文章頁看到 [board] 的 [articles] 現在的樣子（讀過了沒、推文數）：回到看板列表時套上去（[seen]、`withStateOf`）。
+     * 看板列表自己只會更新 PTT 停的那一頁，在搜尋結果裡讀的那篇常常不在那頁。最多記最後看到的 [MAX_ARTICLES] 篇。
+     */
+    @Synchronized
+    fun saw(account: String, board: String, articles: List<ArticleSummary>) {
+        if (articles.isEmpty()) return
+        fun ArticleSummary.identity() = listOf(index == null, date, author, title)
+        val replaced = articles.mapTo(HashSet()) { it.identity() }
+        val before = seen[key(account, board)].orEmpty().filterNot { it.identity() in replaced }
+        seen[key(account, board)] = (before + articles).takeLast(MAX_ARTICLES)
+    }
+
+    /** [saw] 記下來的，舊的在前面。[forget]：套到整個列表上了，不用再留（之後以 PTT 列的為準）。 */
+    @Synchronized
+    fun seen(account: String, board: String, forget: Boolean): List<ArticleSummary> =
+        (if (forget) seen.remove(key(account, board)) else seen[key(account, board)]).orEmpty()
 
     private val writes = HashMap<String, Int>()
 

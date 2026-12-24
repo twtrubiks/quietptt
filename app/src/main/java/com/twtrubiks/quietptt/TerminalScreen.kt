@@ -80,7 +80,7 @@ fun TerminalScreen(session: Session, onBack: () -> Unit) {
     // 唯讀：按了「開始操作」才出軟鍵與打字框（離開這一頁再進來又是唯讀）
     var unlocked by rememberSaveable { mutableStateOf(false) }
     fun send(keys: String) {
-        scope.launch { runCatching { session.send(keys) } }
+        scope.launch { runCatching { session.typeInTerminal(keys) } }
     }
     // 字母鍵與打字框：Ctrl 亮著就轉成 Ctrl 鍵，送完熄掉（跟實體鍵盤按著 Ctrl 打一個字一樣）
     fun type(text: String, enter: Boolean = false) {

@@ -1,16 +1,27 @@
 package com.twtrubiks.quietptt.core.ptt
 
 import com.twtrubiks.quietptt.core.ptt.ShiftingBoard.Post
+import com.twtrubiks.quietptt.core.terminal.Keys
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * 列表列出來之後序號位移了（別人刪文、搜尋結果重算）、或列表的回應分兩段到：開文章、推文、刪文不落到別篇，搜尋結果不混進別的文章。
+ * 列表列出來之後序號位移了（別人刪文、搜尋結果重算）、列表的回應分兩段到、上一個操作的鍵還沒回應就被取消、在終端畫面換了別篇：
+ * 開文章、推文、刪文不落到別篇，搜尋結果不混進別的文章。
  * 看板是 [ShiftingBoard]。
  */
 class ListShiftTest {
@@ -30,7 +41,7 @@ class ListShiftTest {
 
     private fun ArticleText.shows(post: Post) = lines.any { it.contains("這是「${post.title}」") }
 
-    private fun <T> onBoard(vararg posts: Post, test: suspend (ShiftingBoard, Session) -> T): T = runBlocking {
+    private fun <T> onBoard(vararg posts: Post, test: suspend CoroutineScope.(ShiftingBoard, Session) -> T): T = runBlocking {
         val board = ShiftingBoard(posts.toList())
         val session = connections.connect(board.ptt)
         withTimeout(TEST_TIMEOUT_MS) { test(board, session) }
@@ -143,7 +154,96 @@ class ListShiftTest {
         }
     }
 
+    /** 按鍵送出去、還沒回應就取消 [action]（使用者返回、點了別的）。 */
+    private suspend fun ShiftingBoard.cancelInFlight(action: suspend () -> Unit) = coroutineScope {
+        val sent = ptt.received.size
+        val job = launch { action() }
+        while (ptt.received.size == sent) delay(5)
+        delay(50)
+        job.cancelAndJoin()
+    }
+
+    @Test
+    fun theNextArticleWaitsForTheBackKeyStillInFlight() = onBoard(a, b, c) { board, session ->
+        session.openArticle("Test", ArticleRef.Numbered(1), row = a.row(1))
+        board.lagMs = LAG_MS
+        // 返回之後馬上點下一篇：看板那一頁的左鍵送出去了、還沒回來就被取消
+        board.cancelInFlight { session.showBoard("Test") }
+        assertTrue(session.wholeArticle("Test", ArticleRef.Numbered(2), row = b.row(2)).shows(b))
+        assertFalse("多按了左鍵，退出看板了", board.left)
+    }
+
+    @Test
+    fun goingBackWaitsForThePageStillInFlight() = onBoard(a.copy(pages = 3), b) { board, session ->
+        session.openArticle("Test", ArticleRef.Numbered(1), row = a.row(1))
+        board.lagMs = LAG_MS
+        board.cancelInFlight { session.articlePage("Test", ArticleRef.Numbered(1), line = 30, row = a.row(1)) }
+        assertEquals(2, session.showBoard("Test").articles.size)
+        assertFalse(board.left)
+    }
+
+    @Test
+    fun aSearchLeftAtItsPromptIsCancelled() = onBoard(a, other, b) { board, session ->
+        session.showBoard("Test")
+        board.lagMs = LAG_MS
+        // 按了搜尋馬上返回：PTT 停在「搜尋作者:」
+        board.cancelInFlight { session.searchArticles("Test", BY_ME) }
+        assertTrue(session.wholeArticle("Test", ArticleRef.Numbered(3), row = b.row(3)).shows(b))
+        assertEquals(3, session.showBoard("Test").articles.size)
+        assertFalse(board.left)
+    }
+
+    @Test
+    fun anArticleOpenedInTheTerminalIsNotTakenForTheOneOnScreen() = onBoard(a.copy(pages = 3), b) { board, session ->
+        val row = b.row(2)
+        for (action in listOf<suspend () -> Unit>(
+            { assertTrue((ArticleText.EMPTY + session.openArticle("Test", ArticleRef.Numbered(2), row = row)).shows(b)) },
+            { session.push("Test", ArticleRef.Numbered(2), PushType.PUSH, "推乙", row = row) },
+        )) {
+            session.openArticle("Test", ArticleRef.Numbered(2), row = row)
+            // 在終端畫面退出去、打開甲、翻到第 2 頁：看不到標頭
+            for (keys in listOf(Keys.LEFT, "1\r", "\r", Keys.PAGE_DOWN)) {
+                val before = session.screens.value
+                session.typeInTerminal(keys)
+                session.screens.first { it !== before }
+            }
+            action()
+        }
+        assertEquals(emptyList<String>(), board.posts[0].pushes)
+        assertEquals(listOf("推乙"), board.posts[1].pushes)
+    }
+
+    @Test
+    fun anotherSearchTypedInTheTerminalIsNotTakenForOurs() = onBoard(a, other, b) { _, session ->
+        session.searchArticles("Test", BY_ME)
+        for (keys in listOf(Keys.LEFT, "a", "other\r")) {
+            val before = session.screens.value
+            session.typeInTerminal(keys)
+            session.screens.first { it !== before }
+        }
+        assertEquals(listOf("me", "me"), session.searchArticles("Test", BY_ME)!!.articles.map { it.author })
+    }
+
+    @Test
+    fun anUpdateInTwoPiecesIsOnlySeenWhole() = onBoard(a.copy(pages = 3), other, b) { board, session ->
+        session.showBoard("Test")
+        board.synchronized = true
+        val seen = CopyOnWriteArrayList<Page>()
+        val watching = launch(Dispatchers.Default) { session.screens.collect { seen += ScreenParser.parse(it) } }
+        for (split in listOf(0.01, 0.3, 0.6, 0.99)) {
+            board.splitAt = split
+            assertTrue(session.wholeArticle("Test", ArticleRef.Numbered(1), row = a.row(1)).shows(a))
+            assertEquals(2, session.searchArticles("Test", BY_ME)!!.articles.size)
+            assertEquals(3, session.showBoard("Test").articles.size)
+        }
+        watching.cancelAndJoin()
+        val half = seen.filter { it is Page.Unknown || it is Page.ArticleList && it.drawing == Page.Drawing.PARTIAL }
+        assertTrue("看到畫到一半的：${half.firstOrNull()?.screen}", half.isEmpty())
+    }
+
     private companion object {
+        /** 比「返回之後點下一篇」的間隔長。 */
+        const val LAG_MS = 300L
         const val TEST_TIMEOUT_MS = 20_000L
         val BY_ME = ArticleSearch(SearchKind.AUTHOR, "me")
     }

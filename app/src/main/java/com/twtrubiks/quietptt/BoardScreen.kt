@@ -90,6 +90,7 @@ import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.connectsWith
 import com.twtrubiks.quietptt.core.ptt.isSameArticle
 import com.twtrubiks.quietptt.core.ptt.updatedWith
+import com.twtrubiks.quietptt.core.ptt.withStateOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -206,6 +207,12 @@ fun BoardScreen(
     val listAtTop by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
     }
+    // 離開這一頁之後在搜尋結果、文章頁看到的（讀過了、推文數變了）先套上去；之後 PTT 列的（[live]）照樣蓋過來。
+    // 整個列表套過就不用再留；搜尋結果這頁套了還要留給下面的看板
+    LaunchedEffect(account, board, search) {
+        val seen = boardLists.seen(account, board, forget = search == null)
+        if (seen.isNotEmpty()) articles = articles.withStateOf(seen)
+    }
     // 記下列過的，下次進這個板先列（搜尋結果不記；先列的上次那份還沒換成新的也不記）
     LaunchedEffect(articles, fromCache) {
         if (search == null && !fromCache && articles.isNotEmpty()) boardLists.put(account, board, articles)
@@ -289,6 +296,7 @@ fun BoardScreen(
     LaunchedEffect(live) {
         if (live == null) return@LaunchedEffect
         if (live.drawing != Page.Drawing.DONE) delay(Session.LIST_STALL_MS)
+        if (search != null) boardLists.saw(account, board, live.articles)
         val first = listState.firstVisibleItemIndex
         val offset = listState.firstVisibleItemScrollOffset
         val before = articles
