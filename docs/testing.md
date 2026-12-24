@@ -163,7 +163,7 @@ Windows 用 `gradlew.bat` 與 `tools\capture\build\install\capture\bin\capture.b
 `record.sh` 依序：`DeviceTest`（不錄影）→ `DemoRecordingTest`（錄影）→ release 版冒煙測試（打開沒閃退、看到登入頁）。
 模擬器**不連 PTT**：連不連得到不一定，也不該把真的帳號放進 CI。
 
-- `DeviceTest`：只有真機才測得到的事，現在是 AndroidKeyStore 加解密帳密、文章裡的動圖（`ImageDecoder`；模擬器是 Android 9，走寫暫存檔那條路）
+- `DeviceTest`：只有真機才測得到的事，現在是 AndroidKeyStore 加解密帳密、文章裡的動圖（`ImageDecoder` 解得開、會換格、畫的時候放大到滿；模擬器是 Android 9，走寫暫存檔那條路）
 - `DemoRecordingTest`：展示流程，用 UiAutomator 操作（真實時間、動畫會播）。不要用 Compose test rule、不要用 `ActivityScenario`，
   找元件用 `UiTest.waitFor` 每 0.1 秒輪詢。元件找到之後畫面又重組了，按之前要重新找一次。
   用 `By.text(...)`，要用 testTag 時用 `res("tag")`（root 已開 `testTagsAsResourceId`）。

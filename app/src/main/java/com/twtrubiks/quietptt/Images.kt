@@ -40,11 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -60,7 +62,6 @@ import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
-import kotlin.math.roundToInt
 
 /**
  * 文章頁裡打開過的圖片：哪些網址按了「開啟圖片」（[opened]）、抓回來解好的圖（[loaded]）、點了暫停的動圖（[paused]）。
@@ -191,7 +192,7 @@ private fun AnimatedImage(url: String, drawable: AnimatedImageDrawable, images: 
  * 硬體加速的畫布上，[AnimatedImageDrawable] 的每一格由系統的 RenderThread 自己換，不用主執行緒重畫；
  * 畫在軟體畫布上時它才用 `invalidateSelf`／`scheduleSelf` 叫下一格，這裡接成重畫。
  */
-private class DrawablePainter(private val drawable: Drawable) : Painter(), RememberObserver {
+internal class DrawablePainter(private val drawable: Drawable) : Painter(), RememberObserver {
     private var invalidations by mutableIntStateOf(0)
     private val handler = Handler(Looper.getMainLooper())
     private val callback = object : Drawable.Callback {
@@ -211,11 +212,18 @@ private class DrawablePainter(private val drawable: Drawable) : Painter(), Remem
     override val intrinsicSize: Size
         get() = Size(drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
 
+    /**
+     * bounds 一律是圖原本的大小，放大縮小交給畫布：Android 11 以前的 [AnimatedImageDrawable] 不理 bounds，
+     * 照原本的大小畫在左上角（比框小的縮在角落、比框大的被切掉）。
+     */
     override fun DrawScope.onDraw() {
         invalidations // 讀一下：invalidateSelf 時重畫
-        drawIntoCanvas { canvas ->
-            drawable.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())
-            drawable.draw(canvas.nativeCanvas)
+        val width = drawable.intrinsicWidth
+        val height = drawable.intrinsicHeight
+        if (width <= 0 || height <= 0) return
+        drawable.setBounds(0, 0, width, height)
+        scale(size.width / width, size.height / height, pivot = Offset.Zero) {
+            drawIntoCanvas { canvas -> drawable.draw(canvas.nativeCanvas) }
         }
     }
 

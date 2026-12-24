@@ -518,6 +518,7 @@ BePTT 7.2.9 認的提示字也一樣。`MailWriteTest` 的畫面是照原始碼�
     （`AnimatedImageDrawable.start()` 停了再開一律從頭，沒有接著播）。
     捲出畫面就停、捲回來從頭播（`OpenedImages.shown`；同一個網址出現兩次共用一個 Drawable，兩個都不在畫面上才停），App 到背景不畫也就不解。
     Compose 的 `Image` 不會自己播 Drawable，用自己寫的 `DrawablePainter` 畫（硬體加速時每一格由系統的 RenderThread 換）。
+    放大縮小由畫布做、bounds 一律是圖原本的大小：Android 11 以前的 `AnimatedImageDrawable` 不理 bounds，照 bounds 畫會縮在左上角、太寬的被切掉。
     Android 9、10 從記憶體解動圖有已知問題（issuetracker 139371066，Coil 也這樣繞）：先寫成 `cacheDir/images/` 裡的暫存檔再解，
     解好馬上刪（Drawable 自己開著那個檔，刪了還讀得到），不會留下檔案；Android 11 起直接從記憶體解
 - 推文一則一則顯示（`ArticleText.items`），一則的樣子照 BePTT：左邊一條 4dp 色條（推綠、噓紅、→ 灰）、代號、樓層「12樓/推5」

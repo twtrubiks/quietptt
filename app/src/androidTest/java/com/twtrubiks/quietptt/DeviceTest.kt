@@ -7,6 +7,11 @@ import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
 import android.util.Base64
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -109,6 +114,21 @@ class DeviceTest {
     fun hugeAnimationIsScaledDown() {
         val drawable = (decodeImage(gif(WIDE), cacheDir) as LoadedImage.Animated).drawable // 4100×8
         assertTrue("寬 ${drawable.intrinsicWidth}", drawable.intrinsicWidth in 1..2048)
+    }
+
+    @Test
+    fun animationFillsTheSpaceItIsDrawnInto() {
+        val drawable = (decodeImage(gif(TWO_FRAMES), cacheDir) as LoadedImage.Animated).drawable // 4×4，第一格紅
+        // 文章頁把圖放大到整個寬度：右下角也要是圖，不是只畫在左上角
+        val bitmap = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888)
+        instrumentation.runOnMainSync {
+            val canvas = androidx.compose.ui.graphics.Canvas(bitmap.asImageBitmap())
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(40f, 20f)) {
+                with(DrawablePainter(drawable)) { draw(size) }
+            }
+        }
+        assertEquals(Color.RED, bitmap.getPixel(1, 1))
+        assertEquals(Color.RED, bitmap.getPixel(38, 18))
     }
 
     @Test
