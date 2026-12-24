@@ -66,6 +66,22 @@ class BoardListsTest {
     }
 
     @Test
+    fun forgetsABoardMarkedReadAsAWhole() {
+        val lists = BoardLists()
+        val unread = (1..60).map { row(it).copy(mark = '+') }
+        for (board in listOf("MobileComm", "Stock")) {
+            lists.put("me", board, unread)
+            lists.saw("me", board, unread.take(1))
+        }
+        lists.forget("ME", "mobilecomm")
+        assertNull(lists.get("me", "MobileComm"))
+        assertEquals(emptyList<ArticleSummary>(), lists.seen("me", "MobileComm", forget = false))
+        // 別的板、別的帳號的不動
+        assertEquals(60, lists.get("me", "Stock")?.size)
+        assertEquals(1, lists.seen("me", "Stock", forget = false).size)
+    }
+
+    @Test
     fun countsWritesPerBoardIgnoringCase() {
         val lists = BoardLists()
         assertEquals(0, lists.writes("MobileComm"))

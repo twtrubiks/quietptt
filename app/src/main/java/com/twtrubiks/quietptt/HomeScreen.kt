@@ -303,6 +303,11 @@ private fun FavoritesTab(session: Session, account: String, active: Boolean, onO
         editing.error?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     }
     fun edit(block: suspend Session.() -> List<Board>) = editing.launch(container) { boards = session.block() }
+    /** 整個板設成已讀或未讀：記著的文章列表（[BoardLists]）先忘掉，再進那個板才不會先列出舊的「+」。 */
+    fun mark(board: Board, read: Boolean) {
+        container.boardLists.forget(account, board.name)
+        edit { markFavoriteRead(board, read) }
+    }
     removing?.let { board ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -337,8 +342,8 @@ private fun FavoritesTab(session: Session, account: String, active: Boolean, onO
             val last = list.lastOrNull()
             val mark = when {
                 board.isFolder -> null
-                board.unread -> MenuItem("設為已讀", "fav_mark_read", enabled = !busy) { edit { markFavoriteRead(board, read = true) } }
-                else -> MenuItem("設為未讀", "fav_mark_unread", enabled = !busy) { edit { markFavoriteRead(board, read = false) } }
+                board.unread -> MenuItem("設為已讀", "fav_mark_read", enabled = !busy) { mark(board, read = true) }
+                else -> MenuItem("設為未讀", "fav_mark_unread", enabled = !busy) { mark(board, read = false) }
             }
             listOfNotNull(
                 mark,

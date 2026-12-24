@@ -48,6 +48,16 @@ class BoardLists {
     fun seen(account: String, board: String, forget: Boolean): List<ArticleSummary> =
         (if (forget) seen.remove(key(account, board)) else seen[key(account, board)]).orEmpty()
 
+    /**
+     * 忘掉 [board] 列過的與看到的（板名不分大小寫）：整個板設成已讀或未讀（`Session.markFavoriteRead`）之前叫。
+     * 記著的「+」全都不準了，而再進板時 PTT 只列最新那頁，比它舊的不會更新；忘掉就整份照 PTT 現在列的。
+     */
+    @Synchronized
+    fun forget(account: String, board: String) {
+        lists.remove(key(account, board))
+        seen.remove(key(account, board))
+    }
+
     private val writes = HashMap<String, Int>()
 
     /** 在 [board] 發了文或回了文（板名不分大小寫）：[BoardScreen] 回到畫面上時看 [writes] 變了，就走到最新那頁。 */
