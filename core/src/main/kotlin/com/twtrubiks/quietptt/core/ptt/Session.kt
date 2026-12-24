@@ -2084,6 +2084,9 @@ class Session(
                 }
                 // 信箱、休閒聊天區：左鍵退回主選單，下一輪用主選單的 s
                 is Page.MailMenu, is Page.MailList, is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> press(Keys.LEFT, p) { it !is Page.Unknown }
+                // 找看板的輸入框（找到一半使用者就切走）：清掉打的字、空的 Enter 就是取消，回到原來那一頁
+                is Page.BoardNamePrompt -> press(Keys.BACKSPACE.repeat(p.typed.length) + Keys.ENTER, p) { it !is Page.BoardNamePrompt }
+                is Page.BoardKeywordPrompt -> press(Keys.ENTER, p) { it !is Page.BoardKeywordPrompt }
                 else -> leaveStray(p) ?: throw UnexpectedScreenException("認不出現在的畫面，進不了 $name", p.screen)
             }
         }
@@ -2710,7 +2713,10 @@ class Session(
      * 不是 App 要去的、但知道怎麼不動任何東西就退出來的畫面（各個「走到某一頁」認不出畫面時先問這裡）：退出來、回傳之後的畫面；不是這種回 null。
      * - 進板時問要不要投票、選哪一個投票（[Page.VotePrompt]，pttbbs `b_notes_poll`、`poll_choose`）：Enter 就是預設的 N（晚點再說／離開）
      * - 投票箱（[Page.VoteBox]，`poll_vote_one`）：打 0 取消（「記得再來投喔!!」、任意鍵），選了一半的也不會投出去
-     * 輸入框最多 3 個字：先送 [VOTE_INPUT] 個退格，在終端畫面打到一半的字不會跟著送出去。
+     * - 發文的表單（[Page.PostForm]；[postOptions] 做到一半，使用者就按了返回）：「種類」「標題」各按一次 Ctrl-C（清掉打的字、結束輸入），
+     *   標題空的 PTT 就不發（`do_general`）
+     * - 「查詢網友」的輸入框（[queryUser] 做到一半，使用者就切走）：Ctrl-C，不查、回到【休閒聊天區】（`complete_engine`）
+     * 投票的輸入框最多 3 個字：先送 [VOTE_INPUT] 個退格，在終端畫面打到一半的字不會跟著送出去。
      * 進板的鍵是一次送出去的（[enterBoard]），後面的 End 被這個輸入框吃掉，所以退出來之後列表停在 PTT 記得的位置（要最新那頁時 [goToNewest] 會走過去）。
      */
     private suspend fun leaveStray(page: Page): Page? = when (page) {
@@ -2718,8 +2724,15 @@ class Session(
             press(Keys.BACKSPACE.repeat(VOTE_INPUT) + Keys.ENTER, page) { it !is Page.VotePrompt && it !is Page.Unknown }
         is Page.VoteBox ->
             press(Keys.BACKSPACE.repeat(VOTE_INPUT) + "0" + Keys.ENTER, page) { it !is Page.VoteBox && it !is Page.Unknown }
-        else -> null
+        is Page.PostForm -> {
+            val titlePrompt = if (page.titleAsked) page else press(Keys.ctrl('C'), page) { it is Page.PostForm && it.titleAsked }
+            press(Keys.ctrl('C'), titlePrompt) { it !is Page.PostForm && it !is Page.Unknown }
+        }
+        else -> if (isQueryPrompt(page.screen)) press(Keys.ctrl('C'), page, ::isTalkMenu) else null
     }
+
+    /** 【休閒聊天區】的「查詢網友」在等代號（pttbbs `t_query`：第 0 列「【查詢網友】」、第 1 列「請輸入使用者代號:」）。 */
+    private fun isQueryPrompt(screen: Screen): Boolean = screen.lines.first().contains("查詢網友") && isUserIdPrompt(screen)
 
     /**
      * 終端停在編輯器（或 Ctrl-X 之後的「確定要儲存檔案嗎？」）時放棄它：Ctrl-X、a（「文章 沒有 存入」），等畫面離開編輯器。

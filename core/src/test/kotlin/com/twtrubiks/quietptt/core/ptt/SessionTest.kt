@@ -917,6 +917,34 @@ class SessionTest {
     }
 
     @Test
+    fun thePostFormIsLeftWithoutPosting() = runBlocking {
+        // 剛按「發文」就返回，停在發文的表單：種類、標題各一次 Ctrl-C，標題空的 PTT 就不發，回到列表
+        val steps = arrayOf(
+            (POST_CATEGORY to Keys.ctrl('C')) to POST_TITLE,
+            (POST_TITLE to Keys.ctrl('C')) to ARTICLE_LIST,
+            (ARTICLE_LIST to Keys.LEFT) to FAVORITES_AFTER_BOARD,
+        )
+        for ((stopped, left) in listOf(POST_CATEGORY to 2, POST_TITLE to 1)) {
+            val ptt = scripted(stopped, *steps)
+            val session = connections.connect(ptt)
+            withTimeout(TEST_TIMEOUT_MS) { session.showFavorites() }
+            assertEquals(List(left) { Keys.ctrl('C') } + Keys.LEFT, ptt.received)
+        }
+    }
+
+    @Test
+    fun aBoardIsEnteredFromTheBoardSearchPrompts() = runBlocking {
+        // 找看板找到一半就切走，停在輸入框：板名的清掉打的字再 Enter、關鍵字的直接 Enter，回到看板列表再進板
+        val enter = "sMobileComm\r\r" + Keys.END + Keys.END + Keys.CTRL_L
+        for ((prompt, leave) in listOf(BOARD_NAME_PROMPT to Keys.BACKSPACE.repeat(2) + "\r", BOARD_KEYWORD_PROMPT to "\r")) {
+            val ptt = scripted(prompt, (prompt to leave) to FAVORITES, (FAVORITES to enter) to ARTICLE_LIST)
+            val session = connections.connect(ptt)
+            assertTrue(withTimeout(TEST_TIMEOUT_MS) { session.showBoard("MobileComm") }.isBoard("MobileComm"))
+            assertEquals(listOf(leave, enter), ptt.received)
+        }
+    }
+
+    @Test
     fun theEditorIsNotLeftWithoutBeingAsked() = runBlocking {
         // 終端停在編輯器：走路不自己放棄（字會不見），丟例外讓 App 問使用者
         for (screen in listOf(EDITOR, SAVE_PROMPT)) {
@@ -1082,6 +1110,14 @@ class SessionTest {
         /** 投票的輸入框最多 3 個字：先退格 3 次，再 Enter（預設的 N）或 0 Enter（取消）。 */
         val VOTE_DEFAULT = Keys.BACKSPACE.repeat(3) + "\r"
         val VOTE_CANCEL = Keys.BACKSPACE.repeat(3) + "0\r"
+
+        /** 找看板的輸入框：板名打了「Mo」、關鍵字還沒打。 */
+        val BOARD_NAME_PROMPT = Fixtures.text("board-complete")
+        val BOARD_KEYWORD_PROMPT = replaceRow(FAVORITES, 22, "請輸入看板中文關鍵字:")
+
+        /** 發文的表單：等「種類」、等「標題」。 */
+        val POST_CATEGORY = Fixtures.text("post-form")
+        val POST_TITLE = Fixtures.text("post-title")
 
         val EDITOR = Fixtures.text("post-editor")
         val SAVE_PROMPT = Fixtures.text("post-save-prompt")

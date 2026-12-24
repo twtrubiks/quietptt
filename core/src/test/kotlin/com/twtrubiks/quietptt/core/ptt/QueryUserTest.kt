@@ -3,6 +3,9 @@ package com.twtrubiks.quietptt.core.ptt
 import com.twtrubiks.quietptt.core.terminal.Keys
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -70,6 +73,21 @@ class QueryUserTest {
         assertTrue("${session.page}", session.page is Page.MainMenu)
     }
 
+    @Test
+    fun aQueryCancelledAtThePromptDoesNotBlockTheNextOne() = runBlocking {
+        val ptt = bbs()
+        val session = connections.connect(ptt)
+        // 剛點「我」就切走：按了「查詢網友」、畫面還沒回來就取消，PTT 停在「請輸入使用者代號:」
+        val job = launch { session.queryUser("someone") }
+        withTimeout(TEST_TIMEOUT_MS) { while (Keys.DOWN + "\r" !in ptt.received) delay(5) }
+        job.cancelAndJoin()
+        assertEquals("someone", withTimeout(TEST_TIMEOUT_MS) { session.queryUser("someone") }?.id)
+        assertEquals(
+            listOf("t\r", Keys.DOWN + "\r", Keys.ctrl('C'), Keys.LEFT, "t\r", Keys.DOWN + "\r", "someone\r", "\r", Keys.LEFT),
+            ptt.received,
+        )
+    }
+
     /** [alert] 是查 someone 時先跳的「使用限制」狀態（「限速中」按掉之後照樣印資料；「查詢」是拒絕，回到選單）。 */
     private fun bbs(alert: String? = null): FakePtt {
         var at = MAIN_MENU
@@ -84,6 +102,7 @@ class QueryUserTest {
                     if (alert == "限速中") QUERY_RESULT else TALK_MENU
                 }
                 at == QUERY_PROMPT && input == "someone\r" -> QUERY_RESULT
+                at == QUERY_PROMPT && input == Keys.ctrl('C') -> TALK_MENU
                 // 沒有這個人：my_query 什麼都不印，回到選單
                 at == QUERY_PROMPT && input == "nobody\r" -> TALK_MENU
                 at == QUERY_RESULT && input == "\r" -> TALK_MENU
