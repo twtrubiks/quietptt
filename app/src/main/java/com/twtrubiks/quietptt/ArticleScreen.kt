@@ -269,13 +269,16 @@ fun ArticleScreen(
 
     /**
      * 等正在讀的那頁讀完。往下捲的預讀很常在跑（一打開文章就讀第二頁），「到底」「推完文重讀」碰到它不能什麼都不做：
-     * 以前是直接 return，按了「到底」沒反應、推完文看不到自己那則。
+     * 不然按了「到底」沒反應、推完文看不到自己那則。
      */
     suspend fun awaitIdle() {
         snapshotFlow { loading }.first { !it }
     }
 
-    /** 「到底」：直接跳到最後一頁（End），中間沒讀的留一列「載入中間的 N 行」；已經有最後一頁就只捲過去。 */
+    /**
+     * 「到底」：直接跳到最後一頁（End），中間沒讀的留一列「載入中間的 N 行」；已經有最後一頁就只捲過去。
+     * 失敗跳短訊息：原因寫在最後一列（或缺的那列），按的時候通常不在畫面上。
+     */
     fun toEnd() {
         if (jumping) return
         // 先擋住自動讀，再等正在讀的讀完
@@ -284,8 +287,8 @@ fun ArticleScreen(
             try {
                 awaitIdle()
                 val current = text ?: return@launch
-                val next = if (current.end == null) load { session.articleEnd(board, article, search, row) } ?: return@launch else current
-                scrollToEnd(next)
+                val next = if (current.end != null) current else load { session.articleEnd(board, article, search, row) }
+                if (next != null) scrollToEnd(next) else moreError?.let { context.toast("跳到最後一頁失敗：$it") }
             } finally {
                 jumping = false
             }
@@ -296,6 +299,7 @@ fun ArticleScreen(
      * 「檢查新推文」：退出再進來（PTT 才會重讀檔案）。第一頁跟原本的一樣（本文沒改）的話，原本讀過的行都留著、捲動位置不動，
      * 只重讀第一頁，看過結尾的話再讀一次最後一頁（新的推文在那裡；新推文超過一頁時中間留一列缺的）。第一頁變了就從第一頁重來。
      * [toEnd]：還沒看過結尾也讀最後一頁，讀完捲到最下面（自己推完文要看到那則）；中間沒讀的留一列缺的。
+     * 失敗跳短訊息（跟看板頁的「重整」一樣）：原因寫在最後一列，從工具列按的時候通常不在畫面上。
      */
     suspend fun reload(toEnd: Boolean = false) {
         awaitIdle()
@@ -318,6 +322,7 @@ fun ArticleScreen(
             throw e
         } catch (e: Exception) {
             moreError = e.message ?: e::class.simpleName
+            context.toast("重新整理失敗：$moreError")
         } finally {
             loading = false
             jumping = false
