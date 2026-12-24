@@ -358,9 +358,10 @@ fun QuietPttApp() {
                                 // 登入好了（新的連線）才清：按了「切換帳號」那一下，state 可能晚一格才變成 Offline
                                 switching = false
                                 if (!keepStack) {
-                                    // 拿掉的頁面記的狀態一起清掉（跟 [pop] 一樣）：不然之後再進同一頁會拿回上一條連線的狀態，
-                                    // 例如終端畫面按過「開始操作」，換了連線再進來就不是唯讀
-                                    stack.drop(1).forEach(::forget)
+                                    // 頁面記的狀態一起清掉（跟 [pop] 一樣）：不然之後再進同一頁會拿回上一條連線的狀態，
+                                    // 例如終端畫面按過「開始操作」，換了連線再進來就不是唯讀。
+                                    // 首頁那層也清：它記著停在哪個分頁、上一個帳號的信件列表
+                                    stack.forEach(::forget)
                                     stack = listOf(Route.Favorites)
                                 }
                             }
@@ -369,8 +370,10 @@ fun QuietPttApp() {
                             .collectAsState(initial = session.page)
                         // 記了兩組以上帳號，發文、回文、寫信、推文才標出用哪個帳號（只有一組的不多那一行）
                         val signedAs = remember(session) { online.account.takeIf { container.credentials.count() > 1 } }
-                        // 手動換了連線的那一次組合就直接畫我的最愛，不讓舊 stack 的頁面先去按鍵；自動重登的留在原頁
-                        val route = if (stackOwner == owner || keepStack) stack.last() else Route.Favorites
+                        // 手動換了連線的那一次組合先不畫（下一次就是乾淨的我的最愛）：不讓舊 stack 的頁面先去按鍵，
+                        // 首頁也要等上面的 SideEffect 把記的狀態清掉才畫，先畫就會拿回上一條連線停的分頁。自動重登的留在原頁
+                        val ready = stackOwner == owner || keepStack
+                        val route = if (ready) stack.last() else Route.Favorites
                         val shownRoute by rememberUpdatedState(route)
                         // collectLatest：PTT 不寫了（信讀完）就取消正在顯示的 Snackbar
                         LaunchedEffect(session) {
@@ -390,35 +393,37 @@ fun QuietPttApp() {
                         }
                         val backGuard = LocalBackGuard.current
                         // 橫著滑回上一頁（BePTT 的滑動退出）：首頁沒得退；終端畫面自己要橫向捲，不包
-                        SwipeBackBox(
-                            mode = container.swipeBack.value,
-                            enabled = stack.size > 1 && route != Route.Terminal,
-                            onBack = { backGuard.value?.invoke() ?: pop() },
-                        ) {
-                            holder.SaveableStateProvider(route.key) {
-                                CompositionLocalProvider(LocalRouteKey provides route.key) {
-                                    OnlineScreens(
-                                        session = session,
-                                        account = online.account,
-                                        signedAs = signedAs,
-                                        page = page,
-                                        route = route,
-                                        onPush = ::push,
-                                        onWaterBall = ::openWaterBall,
-                                        onReplace = ::replace,
-                                        onSearchFromArticle = ::searchFromArticle,
-                                        onRenamed = ::renamed,
-                                        onPop = ::pop,
-                                        onSettings = { settingsOpen = true },
-                                        onSwitchAccount = {
-                                            switching = true
-                                            container.connection.logout()
-                                        },
-                                        onLogout = container.connection::logout,
-                                        openMailTab = openMailTab,
-                                        onMailTabOpened = { openMailTab = false },
-                                        onTabSettled = { homeTab = it },
-                                    )
+                        if (ready) {
+                            SwipeBackBox(
+                                mode = container.swipeBack.value,
+                                enabled = stack.size > 1 && route != Route.Terminal,
+                                onBack = { backGuard.value?.invoke() ?: pop() },
+                            ) {
+                                holder.SaveableStateProvider(route.key) {
+                                    CompositionLocalProvider(LocalRouteKey provides route.key) {
+                                        OnlineScreens(
+                                            session = session,
+                                            account = online.account,
+                                            signedAs = signedAs,
+                                            page = page,
+                                            route = route,
+                                            onPush = ::push,
+                                            onWaterBall = ::openWaterBall,
+                                            onReplace = ::replace,
+                                            onSearchFromArticle = ::searchFromArticle,
+                                            onRenamed = ::renamed,
+                                            onPop = ::pop,
+                                            onSettings = { settingsOpen = true },
+                                            onSwitchAccount = {
+                                                switching = true
+                                                container.connection.logout()
+                                            },
+                                            onLogout = container.connection::logout,
+                                            openMailTab = openMailTab,
+                                            onMailTabOpened = { openMailTab = false },
+                                            onTabSettled = { homeTab = it },
+                                        )
+                                    }
                                 }
                             }
                         }
