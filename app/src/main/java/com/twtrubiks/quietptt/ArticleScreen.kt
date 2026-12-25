@@ -162,7 +162,9 @@ fun ArticleScreen(
     // 列表上那一列：每個動作都帶著它，序號位移了 Session 才找得到這一篇、不會動到別篇。改了標題要跟著換（[changeTitle]）
     var row by remember(session, key) { mutableStateOf(preview) }
     var text by remember(session, key) { mutableStateOf<ArticleText?>(null) }
-    val navigation = rememberNavigation(session, key) {
+    // 刪文途中頁面重建（轉螢幕、上面疊了終端畫面）也是同一份：刪好了照樣回看板。這時不去打開文章（可能已經不在了；刪不掉才開）
+    val deleting = rememberPending { Action() }
+    val navigation = rememberNavigation(session, key, enabled = text != null || !deleting.active && !deleting.done) {
         text = ArticleText.EMPTY + openArticle(board, article, search, row)
         // 打開就算讀過了：退回看板時那一列不用等 PTT 重列（終端可能停在別頁，等不到）
         row?.let { boardLists.saw(account, board, listOf(it.asRead())) }
@@ -185,7 +187,6 @@ fun ArticleScreen(
     var pushRoom by rememberSaveable(board, article) { mutableStateOf<Int?>(null) }
     val pushing = remember(session, key) { Action() }
     val editing = remember(session, key) { Action() }
-    val deleting = remember(session, key) { Action() }
     val sharing = remember(session, key) { Action() }
     val copying = remember(session, key) { Action() }
     var titleOpen by rememberSaveable { mutableStateOf(false) }
@@ -455,9 +456,14 @@ fun ArticleScreen(
         }
     }
     LaunchedEffect(deleting.done) { if (deleting.done) onBack() }
-    LaunchedEffect(deleting.error) { deleting.error?.let { context.toast("刪除失敗：$it") } }
-    // 刪文途中不給返回（返回會叫看板頁去按左鍵，跟刪文的提示打架）
-    BackHandler(enabled = deleting.active) {}
+    LaunchedEffect(deleting.error) {
+        deleting.error?.let {
+            context.toast("刪除失敗：$it")
+            deleting.error = null // 說過了：頁面重建不再說一次
+        }
+    }
+    // 刪文途中不給返回（返回會叫看板頁去按左鍵，跟刪文的提示打架）；左上角的返回也收掉
+    LeaveGuard(busy = deleting.active, unsaved = false) {}
 
     // 捲到離最後一列 [PREFETCH_ROWS] 則以內（還沒讀到結尾）就讀下一頁；捲到中間缺的那列就補它：
     // 那列在畫面上半是從下面捲上來的（補下半、下面那則不動），在下半是從上面捲下來的（補上半）。
@@ -503,7 +509,7 @@ fun ArticleScreen(
     val current = text
 
     Column(Modifier.fillMaxSize()) {
-        AppBar(board, onBack = onBack) {
+        AppBar(board, onBack = if (deleting.active) null else onBack) {
             TerminalButton(onTerminal)
             // 自己的文章才有編輯／改標題／刪除：標頭的作者是登入的代號、一般文章（置底文沒有序號）。
             // 搜尋結果裡的也給（PTT 不給在搜尋模式刪改，Session 會先退出搜尋、用文章代碼找到那篇）
@@ -542,7 +548,7 @@ fun ArticleScreen(
                 if (preview != null) ArticleTextScale {
                     HeaderCard(ArticleHeader(author = preview.author, board = board, title = preview.title, time = preview.date))
                 }
-                Box(Modifier.weight(1f)) { WaitingForPage("正在打開文章…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck) }
+                Box(Modifier.weight(1f)) { WaitingForPage(if (deleting.active) "正在刪除文章…" else "正在打開文章…", onTerminal, navigation.error, navigation::retry, stuck = navigation.stuck) }
             }
         } else {
             // 只在文章變了（讀了一頁）才重切。key 用行號（[ArticleRow.key]）：前面補進缺的行時，畫面上的那則不會跟著跳

@@ -61,8 +61,8 @@ fun swipeGoesBack(dragged: Float, width: Float, velocity: Float, mode: SwipeBack
 val LocalBackGuard = staticCompositionLocalOf { mutableStateOf<(() -> Unit)?>(null) }
 
 /**
- * 打字的頁（發文、回文、寫信、編輯文章）攔離開，系統返回鍵與橫著滑一樣：
- * 送出、存檔途中（[busy]）不理；打了東西還沒送（[unsaved]）叫 [onAsk]，那一頁自己問；都不是就不攔。
+ * 打字的頁（發文、回文、寫信、編輯文章）與刪文途中的文章頁攔離開，系統返回鍵與橫著滑一樣：
+ * 送出、存檔、刪除途中（[busy]）不理；打了東西還沒送（[unsaved]）叫 [onAsk]，那一頁自己問；都不是就不攔。
  * 左上角返回與「取消」是那一頁自己的按鈕，自己接。
  */
 @Composable

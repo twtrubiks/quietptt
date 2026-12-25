@@ -20,7 +20,7 @@ class Sending {
 }
 
 /**
- * 每一頁送出去的事（發文、回文、寫信、編輯文章）送到哪了，照那一頁的 [Route.key] 存一份，放在 [AppContainer.pending]：
+ * 每一頁送出去的事（發文、回文、寫信、編輯文章、在文章頁刪文）送到哪了，照那一頁的 [Route.key] 存一份，放在 [AppContainer.pending]：
  * 跟著那一頁在 stack 上的時間活（[QuietPttApp] 把那一頁拿掉時 [forget]），不跟著畫面。
  *
  * 送出途中畫面被拆掉重建（轉螢幕、切到別的 App 被系統收掉、上面疊了終端畫面或水球對話），回來還接得上：
