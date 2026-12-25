@@ -21,6 +21,9 @@ import org.junit.Test
 class ReplyPostTest {
     private val connections = FakeConnections()
 
+    /** 編輯器裡最後的樣子（[mobileComm]）。 */
+    private var written: List<String> = emptyList()
+
     @After
     fun tearDown() {
         connections.close()
@@ -74,7 +77,7 @@ class ReplyPostTest {
         }
         // 內文打在引言上面；到檔案最後一行的行尾（引言下面那列空的），Enter 一下再接
         assertEquals(
-            listOf("推一個\r\r", Keys.ctrl('T') + Keys.ctrl('E') + "\r-----\rSent from QuietPTT", Keys.ctrl('X'), "s\r"),
+            listOf("\r\r" + Keys.UP.repeat(2) + "推一個", Keys.ctrl('T') + Keys.ctrl('E') + "\r-----\rSent from QuietPTT", Keys.ctrl('X'), "s\r"),
             ptt.received.drop(5).take(4),
         )
     }
@@ -95,11 +98,20 @@ class ReplyPostTest {
         val session = connections.connect(ptt)
         val list = withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("我也遇到\n一樣的問題", signature = '1')) }
         assertTrue(list.isBoard("MobileComm"))
-        // 游標移過去、y、看板、採用原標題、引用；內文打在引言上面（後面空一行）；存檔、簽名檔、任意鍵
+        // 游標移過去、y、看板、採用原標題、引用；引言上面空出兩列、內文打在第一列；存檔、簽名檔、任意鍵
         assertEquals(
-            listOf(JUMP, "y", "f\r", "y\r", "y\r", "我也遇到\r一樣的問題\r\r", Keys.ctrl('X'), "s\r", "1\r", "\r"),
+            listOf(JUMP, "y", "f\r", "y\r", "y\r", "\r\r" + Keys.UP.repeat(2) + "我也遇到\r一樣的問題", Keys.ctrl('X'), "s\r", "1\r", "\r"),
             ptt.received,
         )
+    }
+
+    @Test
+    fun aLongParagraphDoesNotBreakTheQuote() = runBlocking {
+        // 編輯器一行滿 511 byte 就切，看的是整行：在「※ 引述」那一行的前面打，引言的第一行會從空白的地方被切碎
+        val session = connections.connect(mobileComm())
+        val long = "這一段故意打得很長，看看下面的引言會不會被切壞。".repeat(13)
+        withTimeout(TEST_TIMEOUT_MS) { session.replyPost("MobileComm", 153897, ORIGINAL, PostReply("$long\n第二段", footer = "結尾")) }
+        assertEquals(listOf(long.take(255), long.drop(255), "第二段", "") + QUOTED + listOf("", "結尾"), written)
     }
 
     @Test
@@ -187,7 +199,7 @@ class ReplyPostTest {
         }
         // e 回編輯器，Ctrl-X、a 放棄，任意鍵回列表；不答 w（強制寫入）
         assertEquals(
-            listOf(JUMP, "y", "f\r", "y\r", "y\r", "+1\r\r", Keys.ctrl('X'), "s\r", "e\r", Keys.ctrl('X'), "a\r", "\r"),
+            listOf(JUMP, "y", "f\r", "y\r", "y\r", "\r\r" + Keys.UP.repeat(2) + "+1", Keys.ctrl('X'), "s\r", "e\r", Keys.ctrl('X'), "a\r", "\r"),
             ptt.received,
         )
         assertFalse(ptt.received.contains("w\r"))
@@ -212,6 +224,11 @@ class ReplyPostTest {
      */
     private fun mobileComm(onY: String = REPLY_PROMPT, quoteRatio: Boolean = false, strangeAfterSave: Boolean = false): FakePtt {
         var at = LIST
+        var editor = FakeEditor(emptyList())
+        fun open(file: List<String>, screen: String): String {
+            editor = FakeEditor(file)
+            return screen
+        }
         return FakePtt(LIST) { input ->
             Thread.sleep(LAG_MS)
             val next = when {
@@ -225,11 +242,14 @@ class ReplyPostTest {
                 at == FORM && input == "n\r" -> NEW_TITLE
                 at == NEW_TITLE && input.startsWith(Keys.ctrl('Y')) && input.endsWith("\r") ->
                     replaceRow(replaceRow(FORM, 21, "新標題：" + input.drop(1).dropLast(1)), 22, QUOTE_ROW)
-                asksQuote(at) && input == "y\r" -> EDITOR_QUOTED
-                asksQuote(at) && input == "n\r" -> EDITOR
+                asksQuote(at) && input == "y\r" -> open(QUOTED + "", EDITOR_QUOTED)
+                asksQuote(at) && input == "n\r" -> open(emptyList(), EDITOR)
                 isEditor(at) && input == Keys.ctrl('X') -> SAVE_PROMPT
-                // 打內文：編輯器把字畫上去（哪一列都好，畫面變了就行）
-                isEditor(at) -> replaceRow(at, 5, input.replace("\r", " "))
+                isEditor(at) -> {
+                    editor.type(input)
+                    written = editor.file
+                    (editor.screen() + EDITOR_STATUS).joinToString("\n")
+                }
                 at == SAVE_PROMPT && input == "s\r" -> when {
                     quoteRatio -> QUOTE_RATIO
                     strangeAfterSave -> STRANGE
@@ -294,7 +314,8 @@ class ReplyPostTest {
         val EDITOR = replaceRow(List(24) { "" }.joinToString("\n"), 23, EDITOR_STATUS)
 
         /** 引用了原文：第一列「※ 引述《作者 (暱稱)》之銘言：」、下面每列「: 」開頭；游標在 (0,0)。 */
-        val EDITOR_QUOTED = replaceRow(replaceRow(EDITOR, 0, "※ 引述《chanifa (股師)》之銘言："), 1, ": 綠線又出現了")
+        val QUOTED = listOf("※ 引述《chanifa (股師)》之銘言：", ": 綠線又出現了")
+        val EDITOR_QUOTED = QUOTED.foldIndexed(EDITOR) { row, screen, text -> replaceRow(screen, row, text) }
 
         fun isEditor(screen: String): Boolean = screen.lines().getOrNull(23) == EDITOR_STATUS
 

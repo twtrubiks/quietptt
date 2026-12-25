@@ -700,7 +700,7 @@ class Session(
      * 群組信件「請問要回信給原發信者(r)還是全部的人(a)」答 r → 寄件人的帳號被重新註冊過（「確定仍然要寄信給對方嗎[y/N]」）答 n、不寄 →
      * 「採用原標題[Y/n]?」：[MailReply.title] 是 null 答 y，不然答 n、「新標題：」Ctrl-Y 清掉預填的再打 →
      * （今日免費額度用完答 n、不寄）→「請問要引用原文嗎」答 [MailReply.quote] → 編輯器打內文 → [finishMail] → 回到信箱列表。
-     * 有引言時游標在第一行、引言上面（`vedit2`：不管有沒有引用，游標都從 (0,0) 開始）：內文打完空一行再接引言。
+     * 有引言時游標在引言第一行的行首（`vedit2`：不管有沒有引用，游標都從 (0,0) 開始）：內文打在引言上面、中間空一行（[above]）。
      * 系統信、匿名信 PTT 說「無法回信。」；`y` 沒反應（沒有權限）也丟例外。
      */
     suspend fun replyMail(index: Int, original: MailSummary?, reply: MailReply): Unit = navigate {
@@ -719,7 +719,7 @@ class Session(
             page = when (val p = page) {
                 is Page.Editor -> {
                     val body = cleanBody(reply.body)
-                    finishMail(p, if (reply.quote && body.isNotEmpty()) body + Keys.ENTER + Keys.ENTER else body, reply.signature, reply.backup, back)
+                    finishMail(p, if (reply.quote) above(body, blankRows = 1) else body, reply.signature, reply.backup, back)
                     return@navigate
                 }
                 // 「已找不到此使用者。」印在第 2 列，任意鍵的訊息只是「放棄寄信。」
@@ -1295,7 +1295,7 @@ class Session(
      * 位移了就在附近找，找不到就不回（[moveTo]），免得回錯篇 → 按 `y` →「▲ 回應至 (F)看板 …」答 f（只回到看板，不寄給作者）→
      * 「採用原標題[Y/n]?」：[PostReply.title] 是 null 答 y，不然答 n、「新標題：」Ctrl-Y 清掉預填的再打 →
      * 「請問要引用原文嗎」答 [PostReply.quote] → 編輯器打內文 → Ctrl-X、s → 簽名檔這些照 [post] 答完，回到列表。
-     * 有引言時游標在第一行、引言上面（`vedit2`：不管有沒有引用，游標都從 (0,0) 開始）：內文打完空一行再接引言。
+     * 有引言時游標在引言第一行的行首（`vedit2`：不管有沒有引用，游標都從 (0,0) 開始）：內文打在引言上面、中間空一行（[above]）。
      *
      * 擋下來的情況：PTT 對 `y` 沒反應（不能在這個板發文，`CheckPostPerm`）、「無法回應至看板」（答 q）、「本板不開放回覆文章，要改回信給作者嗎」
      * （答 n）、已結案的文章（`vmsg` 按掉就是不回）、「無法發文」「未達看板發文限制」的訊息。
@@ -1363,14 +1363,14 @@ class Session(
     private fun Page.isReplyStep(step: Page.ReplyForm.Step): Boolean = this is Page.ReplyForm && this.step == step
 
     /**
-     * 回文的編輯器裡打內文、存檔（[replyPost] 的後半）：插入模式、不自動縮排，打 [PostReply.body]（有引言的話後面空一行）→
+     * 回文的編輯器裡打內文、存檔（[replyPost] 的後半）：插入模式、不自動縮排，打 [PostReply.body]（有引言的話打在引言上面、中間空一行，[above]）→
      * [PostReply.footer]（沒引言就接在內文後面；有引言就 Ctrl-T 到檔案最後一行、Ctrl-E 到行尾，Enter 一下再打）→ Ctrl-X、s →
      * 引言太多（[Page.QuoteRatioPrompt]）就 e 回編輯器、放棄、把原因丟出來 → 其他的提示照 [afterSave] 答完，回到列表。
      */
     private suspend fun finishReply(editor: Page.Editor, reply: PostReply): Page.ArticleList {
         var page: Page = if (reply.quote) {
             val body = cleanBody(reply.body)
-            val typed = typeBody(editorReady(editor), if (body.isNotEmpty()) body + Keys.ENTER + Keys.ENTER else body)
+            val typed = typeBody(editorReady(editor), above(body, blankRows = 1))
             val footer = cleanBody(reply.footer)
             // 引言在游標下面：到檔案最後一行的行尾（Ctrl-T、Ctrl-E）。引言每一列都帶換行（`do_quote`），
             // 最後一行本來就是空的，Enter 一下就空出一行
@@ -1655,7 +1655,7 @@ class Session(
      * [afterBody] 是本文後面緊接著的那列（[ArticleText.lineAfterBody]；null 是本文後面沒有東西了），[newBody] 是改好的。
      * 做法：列表上游標移到那篇按 `E` 進編輯器（檔案是標頭三列、空一列、本文、「--」、「※ 發信站」…），
      * 在前 23 列裡找到 [oldBody] 第一列是檔案的第幾行（找不到就當第 5 行），游標往下移到那裡，Ctrl-Y 一行一行刪掉舊本文
-     * （太長的一行在編輯器裡是好幾行，[editorRows]），確認游標那一列已經是 [afterBody] 才打新本文（每列 Enter），然後 Ctrl-X、s 存檔。
+     * （太長的一行在編輯器裡是好幾行，[editorRows]），確認游標那一列已經是 [afterBody] 才在它上面打新本文（[above]），然後 Ctrl-X、s 存檔。
      * 按 Ctrl-X 存檔之前哪一步對不上，就 Ctrl-X、a 放棄（PTT 不會動到原文），把原因丟出來：終端回到列表，可以再試一次。
      * 原文裡的顏色會不見（App 看到的是純文字）；太長的一行存檔後會被編輯器切成幾行。
      * 本文沒改（[newBody] 跟 [oldBody] 一樣）就不碰它，顏色留著。
@@ -1696,7 +1696,7 @@ class Session(
         page
     }
 
-    /** 編輯器裡（游標在第 1 行）把本文 [oldBody] 換成 [newBody]；做完游標停在本文後面那列（[afterBody]）。對不上就丟例外（由 [editArticle] 放棄）。 */
+    /** 編輯器裡（游標在第 1 行）把本文 [oldBody] 換成 [newBody]；做完游標停在新本文的最後一列（新本文是空的就停在 [afterBody]）。對不上就丟例外（由 [editArticle] 放棄）。 */
     private suspend fun replaceBody(from: Page.Editor, oldBody: List<String>, afterBody: String?, newBody: String): Page.Editor {
         var editor = from
         val rows = editor.screen.lines.dropLast(1).map { it.trimEnd() }
@@ -1728,9 +1728,7 @@ class Session(
             val row = editor.screen.lines[editor.screen.cursorRow.coerceIn(0, editor.screen.lines.size - 2)].trim()
             throw UnexpectedScreenException("編輯器裡的內容跟 App 看到的對不上，沒有存檔（游標停在「${row.take(20)}」）", editor.screen)
         }
-        val body = cleanBody(newBody)
-        if (body.isNotEmpty()) editor = typeBody(editor, body + Keys.ENTER)
-        return editor
+        return typeBody(editor, above(cleanBody(newBody)))
     }
 
     /**
@@ -1740,7 +1738,7 @@ class Session(
      *    「總行數－[PushReply.fromEnd]」，游標在行首、那一行在畫面中間（`goto_line`→`edit_window_adjust_middle`）
      * 3. 那則推文該在游標那一列；進編輯器之前有人又推了文、或檔尾多一列空的，它會差幾列：在整個畫面找長得一樣的列
      *    （[editorRowShows]），挑離游標最近的。找不到就放棄
-     * 4. 游標移到它的下一行行首（看狀態列的「行:欄」確認），打回應、每列 Enter：回應插在推文與下一列之間。
+     * 4. 游標移到它的下一行行首（看狀態列的「行:欄」確認），在它上面打回應（[above]）：回應插在推文與下一列之間。
      *    推文是檔案最後一行（下面沒有行）就到行尾（Ctrl-E）先 Enter 再打
      * 哪一步對不上就丟例外（由 [editArticle] 放棄）。
      */
@@ -1777,7 +1775,7 @@ class Session(
                     val move = if (target > at.line) Keys.DOWN.repeat(target - at.line) else Keys.UP.repeat(at.line - target)
                     editor = press(move, at) { it is Page.Editor && it.line == target && it.column == 1 } as Page.Editor
                 }
-                editor = typeBody(editor, text + Keys.ENTER)
+                editor = typeBody(editor, above(text))
             }
         }
         return editor
@@ -1829,6 +1827,14 @@ class Session(
         if (page !is Page.Editor) throw UnexpectedScreenException("打內文的時候離開了編輯器", page.screen)
         return page
     }
+
+    /**
+     * 游標在一列的行首時，把 [text]（已經換成按鍵，空的就不打）打在那一列的上面、中間空 [blankRows] 列：先 Enter 空出要用的列，
+     * 游標移上去再打，打完停在 [text] 的最後。不直接在那一列前面打：編輯器一行滿 511 byte 就切，看的是整行，
+     * 切的是最後一個空白（pttbbs `edit.c` 的 `insert_dchar`、`raw_insert_char`）——打一段長的，下面那則推文、「※ 引述」就被切碎了。
+     */
+    private fun above(text: String, blankRows: Int = 0): String =
+        if (text.isEmpty()) "" else Keys.ENTER.repeat(blankRows + 1) + Keys.UP.repeat(blankRows + 1) + text
 
     /** 多行的內文換成編輯器的按鍵：每一列拿掉控制字元（[clean]），列之間按 Enter。 */
     private fun cleanBody(body: String): String = body.lines().joinToString(Keys.ENTER) { clean(it) }

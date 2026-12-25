@@ -20,6 +20,9 @@ import org.junit.Test
 class MailWriteTest {
     private val connections = FakeConnections()
 
+    /** 編輯器裡最後的樣子（[bbs]）。 */
+    private var written: List<String> = emptyList()
+
     @After
     fun tearDown() {
         connections.close()
@@ -116,10 +119,18 @@ class MailWriteTest {
         val ptt = bbs(MAIL_LIST)
         run(ptt) { replyMail(2, SOMEONE, MailReply(body = "謝謝", backup = true)) }
         assertEquals(
-            // 游標移到第 2 封、y；採用原標題 y、引用原文 y；內文打完空一行（引言在下面）；沒有簽名檔；自存底稿 y
-            listOf("2\r", "y", "y\r", "y\r", "謝謝\r\r", Keys.ctrl('X'), "s\r", "y\r", "\r"),
+            // 游標移到第 2 封、y；採用原標題 y、引用原文 y；引言上面空出兩列、內文打在第一列；沒有簽名檔；自存底稿 y
+            listOf("2\r", "y", "y\r", "y\r", "\r\r" + Keys.UP.repeat(2) + "謝謝", Keys.ctrl('X'), "s\r", "y\r", "\r"),
             ptt.received,
         )
+    }
+
+    @Test
+    fun aLongParagraphDoesNotBreakTheQuote() {
+        // 編輯器一行滿 511 byte 就切，看的是整行：在「※ 引述」那一行的前面打，引言的第一行會從空白的地方被切碎
+        val long = "這一段故意打得很長，看看下面的引言會不會被切壞。".repeat(13)
+        run(bbs(MAIL_LIST)) { replyMail(2, SOMEONE, MailReply(body = "$long\n第二段")) }
+        assertEquals(listOf(long.take(255), long.drop(255), "第二段", "") + QUOTED + "", written)
     }
 
     @Test
@@ -183,6 +194,11 @@ class MailWriteTest {
     ): FakePtt {
         var at = first
         var replying = false
+        var editor = FakeEditor(emptyList())
+        fun open(file: List<String>, screen: String): String {
+            editor = FakeEditor(file)
+            return screen
+        }
         return FakePtt(first) { input ->
             Thread.sleep(LAG_MS)
             val next = when {
@@ -195,7 +211,7 @@ class MailWriteTest {
                 at == MAIN_MENU && input == "M\r" -> MAIL_MENU
                 at == MAIL_MENU && input == Keys.DOWN + "\r" -> RECIPIENT
                 at == RECIPIENT && input == "someone\r" -> recipient
-                at == SUBJECT && input.endsWith("\r") -> EDITOR
+                at == SUBJECT && input.endsWith("\r") -> open(emptyList(), EDITOR)
                 at == QUOTA && input == "n\r" -> QUOTA_DECLINED
                 at in setOf(FULL_MAILBOX, QUOTA_DECLINED, SAVE_FAILED) && input == "\r" -> if (replying) MAIL_LIST_ON_2 else MAIL_MENU
                 at == MAIL_LIST && input == "1\r" -> MAIL_LIST_ON_1
@@ -209,13 +225,16 @@ class MailWriteTest {
                 at == KEEP_TITLE && input == "y\r" -> QUOTE
                 at == KEEP_TITLE && input == "n\r" -> NEW_TITLE
                 at == NEW_TITLE && input == Keys.ctrl('Y') + "改個標題\r" -> replaceRow(QUOTE, 4, "新標題：改個標題")
-                asksQuote(at) && input == "y\r" -> EDITOR_QUOTED
-                asksQuote(at) && input == "n\r" -> EDITOR
+                asksQuote(at) && input == "y\r" -> open(QUOTED + "", EDITOR_QUOTED)
+                asksQuote(at) && input == "n\r" -> open(emptyList(), EDITOR)
                 at == REREGISTERED && input == "n\r" -> GIVE_UP
                 at == GIVE_UP && input == "\r" -> MAIL_LIST_ON_2
                 at.endsWith(EDITOR_STATUS) && input == Keys.ctrl('X') -> SAVE_PROMPT
-                // 打內文：編輯器把字畫上去（哪一列都好，畫面變了就行）
-                at.endsWith(EDITOR_STATUS) -> replaceRow(at, 10, input.replace("\r", " "))
+                at.endsWith(EDITOR_STATUS) -> {
+                    editor.type(input)
+                    written = editor.file
+                    (editor.screen() + EDITOR_STATUS).joinToString("\n")
+                }
                 // 回信的人沒有簽名檔：存檔之後直接問自存底稿
                 at == SAVE_PROMPT && input == "s\r" -> if (replying) afterSignature else SIGNATURE_PROMPT
                 at == SIGNATURE_PROMPT && input.endsWith("\r") -> afterSignature
@@ -297,7 +316,8 @@ class MailWriteTest {
         val EDITOR = replaceRow(BLANK, 23, EDITOR_STATUS)
 
         /** 引用之後（`do_quote`）：「※ 引述《…》之銘言：」、「: 」開頭的引言；游標在第一行。 */
-        val EDITOR_QUOTED = replaceRow(replaceRow(EDITOR, 0, "※ 引述《someone (某人)》之銘言："), 1, ": 信的內容第一行")
+        val QUOTED = listOf("※ 引述《someone (某人)》之銘言：", ": 信的內容第一行")
+        val EDITOR_QUOTED = QUOTED.foldIndexed(EDITOR) { row, screen, text -> replaceRow(screen, row, text) }
 
         val SAVE_PROMPT: String = replaceRow(
             replaceRow(replaceRow(BLANK, 0, "【檔案處理】"), 1, "[S]發信 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔"),

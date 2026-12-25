@@ -616,7 +616,7 @@ class ActionsTest {
                 "E", // 游標已在 153909 上，直接按 E
                 Keys.DOWN.repeat(4), // 本文從第 5 行開始
                 Keys.ctrl('Y').repeat(OLD_BODY.size),
-                "新的第一行\r新的第二行\r",
+                "\r" + Keys.UP + "新的第一行\r新的第二行", // 在「--」上面空出一列再打
                 Keys.ctrl('X'),
                 "s\r",
             ),
@@ -668,7 +668,7 @@ class ActionsTest {
             session.editArticle("MobileComm", 153909, oldBody = listOf(long, "尾"), afterBody = "--", newBody = "變短了")
         }
         assertEquals(EDITOR_FILE.take(4) + "變短了" + EDITOR_FILE.drop(4 + OLD_BODY.size), editedFile)
-        assertEquals(listOf(Keys.ctrl('Y').repeat(3), "變短了\r", Keys.ctrl('X'), "s\r"), ptt.received.takeLast(4))
+        assertEquals(listOf(Keys.ctrl('Y').repeat(3), "\r" + Keys.UP + "變短了", Keys.ctrl('X'), "s\r"), ptt.received.takeLast(4))
     }
 
     @Test
@@ -681,6 +681,33 @@ class ActionsTest {
         }
         assertEquals(EDITOR_FILE.take(4) + "新的" + pushes, editedFile)
         assertEquals("s\r", ptt.received.last())
+    }
+
+    @Test
+    fun aLongParagraphDoesNotBreakThePushBelowTheBody() = runBlocking {
+        // 編輯器一行滿 511 byte 就切，看的是整行：在推文那一行的前面打，推文會從空白的地方被切碎
+        val pushes = listOf(editorPush(1), editorPush(2), "")
+        val session = connections.connect(bbs(LIST, file = EDITOR_FILE.take(4) + OLD_BODY + pushes))
+        withTimeout(TEST_TIMEOUT_MS) {
+            session.editArticle("MobileComm", 153909, oldBody = OLD_BODY, afterBody = viewPush(1), newBody = "開頭\n$LONG_PARAGRAPH\n結尾")
+        }
+        assertEquals(EDITOR_FILE.take(4) + "開頭" + LONG_PARAGRAPH_ROWS + "結尾" + pushes, editedFile)
+    }
+
+    @Test
+    fun aLongReplyDoesNotBreakTheNextPush() = runBlocking {
+        val session = connections.connect(bbs(LIST, file = FILE_WITH_PUSHES))
+        withTimeout(TEST_TIMEOUT_MS) {
+            session.editArticle(
+                "MobileComm", 153909, oldBody = OLD_BODY, afterBody = "--", newBody = "新的本文",
+                replies = listOf(reply(3, LONG_PARAGRAPH), reply(20, "回第二十則"), reply(PUSHES, LONG_PARAGRAPH)),
+            )
+        }
+        val expected = (FILE_WITH_PUSHES.take(4) + "新的本文" + FILE_WITH_PUSHES.drop(4 + OLD_BODY.size)).toMutableList()
+        expected.addAll(expected.indexOf(editorPush(PUSHES)) + 1, LONG_PARAGRAPH_ROWS)
+        expected.add(expected.indexOf(editorPush(20)) + 1, "回第二十則")
+        expected.addAll(expected.indexOf(editorPush(3)) + 1, LONG_PARAGRAPH_ROWS)
+        assertEquals(expected, editedFile)
     }
 
     @Test
@@ -727,8 +754,8 @@ class ActionsTest {
                 "E", // 本文沒改：不碰本文
                 Keys.ctrl('T'),
                 Keys.ESC + "L", "$total\r", Keys.ctrl('E') + "\r回最後一則", // 最後一行：到行尾換行再打
-                Keys.ESC + "L", "${total - (PUSHES - 20)}\r", Keys.DOWN, "回第二十則\r",
-                Keys.ESC + "L", "${total - (PUSHES - 3)}\r", Keys.DOWN, "回第三則\r第二列\r",
+                Keys.ESC + "L", "${total - (PUSHES - 20)}\r", Keys.DOWN, "\r" + Keys.UP + "回第二十則",
+                Keys.ESC + "L", "${total - (PUSHES - 3)}\r", Keys.DOWN, "\r" + Keys.UP + "回第三則\r第二列",
                 Keys.ctrl('X'),
                 "s\r",
             ),
@@ -831,20 +858,19 @@ class ActionsTest {
                 }
             }
         }
-        var editorLines = file.toMutableList()
-        var cursor = 1
+        var editor = FakeEditor(file)
         // 編輯器的視窗：最上面那列是檔案第幾行（0 起）；Esc-L 的提示開著沒
         var top = 0
         var asking = false
         var cursorRow: Int? = null
         fun editorScreen(): String {
-            if (cursor - 1 < top) top = cursor - 1
-            if (cursor - 1 > top + 22) top = cursor - 23
-            val rows = (top until top + 23).map { editorLines.getOrElse(it) { "~" } }.toMutableList()
+            if (editor.line - 1 < top) top = editor.line - 1
+            if (editor.line - 1 > top + 22) top = editor.line - 23
+            val rows = editor.screen(top).toMutableList()
             if (asking) rows[22] = "跳至第幾行:"
-            cursorRow = cursor - 1 - top
-            editedFile = editorLines
-            return (rows + editorStatus(cursor)).joinToString("\n")
+            cursorRow = editor.line - 1 - top
+            editedFile = editor.file
+            return (rows + editorStatus(editor.line, editor.column)).joinToString("\n")
         }
         return FakePtt(first) { input ->
             Thread.sleep(LAG_MS)
@@ -946,53 +972,26 @@ class ActionsTest {
                 at == TITLE_PROMPT && input.endsWith("\r") -> TITLE_CONFIRM
                 at == TITLE_CONFIRM && input == "y\r" -> LIST_RETITLED
                 at == LIST && input == "E" -> {
-                    editorLines = file.toMutableList()
-                    cursor = 1
+                    editor = FakeEditor(file)
                     top = 0
                     editorScreen()
                 }
-                // 檔尾（`edit_cmd_eof`）、跳行（`prompt_goto_line`→`goto_line`：那一行放在畫面中間）
-                at.contains("║插入│") && input == Keys.ctrl('T') -> {
-                    cursor = editorLines.size
-                    editorScreen()
-                }
+                // 跳行（`prompt_goto_line`→`goto_line`：那一行放在畫面中間）
                 at.contains("║插入│") && input == Keys.ESC + "L" -> {
                     asking = true
                     editorScreen()
                 }
                 at.contains("║插入│") && asking -> {
                     asking = false
-                    input.trim().toIntOrNull()?.takeIf { it in 1..editorLines.size + 1 }?.let {
-                        cursor = it
+                    input.trim().toIntOrNull()?.let {
+                        editor.goTo(it)
                         top = (it - 1 - 11).coerceAtLeast(0)
                     }
                     editorScreen()
                 }
-                at.contains("║插入│") && input.startsWith(Keys.UP) -> {
-                    cursor = (cursor - input.length / Keys.UP.length).coerceAtLeast(1)
-                    editorScreen()
-                }
-                at.contains("║插入│") && input.startsWith(Keys.ctrl('E') + "\r") -> {
-                    // 行尾按 Enter 再打字：接在游標那一行後面
-                    val typed = input.removePrefix(Keys.ctrl('E') + "\r").split("\r")
-                    editorLines.addAll(cursor, typed)
-                    cursor += typed.size
-                    editorScreen()
-                }
                 at.contains("║插入│") && input == Keys.ctrl('X') -> SAVE_PROMPT
-                at.contains("║插入│") && input.all { it == Keys.ctrl('Y')[0] } -> {
-                    repeat(input.length) { if (cursor - 1 < editorLines.size) editorLines.removeAt(cursor - 1) }
-                    editorScreen()
-                }
-                at.contains("║插入│") && input.startsWith(Keys.DOWN) -> {
-                    cursor = (cursor + input.length / Keys.DOWN.length).coerceAtMost(editorLines.size)
-                    editorScreen()
-                }
                 at.contains("║插入│") -> {
-                    // 插入模式打字：在游標那一列前面插入
-                    val typed = input.removeSuffix("\r").split("\r")
-                    editorLines.addAll(cursor - 1, typed)
-                    cursor += typed.size
+                    editor.type(input)
                     editorScreen()
                 }
                 at == SAVE_PROMPT && (input == "s\r" || input == "a\r") -> LIST
@@ -1142,7 +1141,11 @@ class ActionsTest {
         fun boardRow(index: Int, name: String, category: String, title: String) =
             "%7d ".format(index) + "  " + name.padEnd(13) + category + " ◎" + title
 
-        fun editorStatus(line: Int) = " 編輯文章  (^Z)說明 (^X)存檔 (^C)色碼 (^V)彩色   ║插入│aipr║%3d:  1".format(line)
+        fun editorStatus(line: Int, column: Int = 1) = " 編輯文章  (^Z)說明 (^X)存檔 (^C)色碼 (^V)彩色   ║插入│aipr║%3d:%3d".format(line, column)
+
+        /** 打進編輯器會被切成兩行的一段（312 個中文字，624 byte），與切成的兩行（沒有空白：切在放不下的那個字前面）。 */
+        val LONG_PARAGRAPH = "這一段故意打得很長，看看下面那一行會不會被切壞。".repeat(13)
+        val LONG_PARAGRAPH_ROWS = listOf(LONG_PARAGRAPH.take(255), LONG_PARAGRAPH.drop(255))
         val EDITOR = replaceRow(List(24) { "" }.joinToString("\n"), 23, editorStatus(1))
         fun editorAt(line: Int) = replaceRow(EDITOR, 23, editorStatus(line))
         val OLD_BODY = listOf("第一行", "", "第三行")
