@@ -164,7 +164,9 @@ fun HomeScreen(
                     onClick = { scope.launch { pager.animateScrollToPage(i) } },
                     icon = { if (t == HomeTab.MAIL) MailTabIcon(t.icon, newMail == true) else Icon(t.icon, contentDescription = null) },
                     label = { Text(t.short) },
-                    modifier = Modifier.testTag("tab_${t.name.lowercase()}"),
+                    modifier = Modifier
+                        .testTag("tab_${t.name.lowercase()}")
+                        .semantics { if (t == HomeTab.MAIL && newMail == true) contentDescription = "${t.short}，有新信件" },
                 )
             }
         }
@@ -536,13 +538,11 @@ private fun NameWithUnreadDot(name: String, unread: Boolean) {
     }
 }
 
-/** 「私人信件」分頁的圖示；有新信時右上角一個藍點（[UnreadBlue]），TalkBack 唸「有新信件」。 */
+/** 「私人信件」分頁的圖示；有新信時右上角一個藍點（[UnreadBlue]）。TalkBack 唸的寫在分頁上：有字的 `NavigationBarItem` 會清掉圖示的語意。 */
 @Composable
 private fun MailTabIcon(icon: ImageVector, newMail: Boolean) {
     BadgedBox(
-        badge = {
-            if (newMail) Badge(containerColor = UnreadBlue, modifier = Modifier.semantics { contentDescription = "有新信件" })
-        },
+        badge = { if (newMail) Badge(containerColor = UnreadBlue) },
     ) {
         Icon(icon, contentDescription = null)
     }
