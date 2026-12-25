@@ -641,26 +641,35 @@ object ScreenParser {
         val pageNumber = page.groupValues[1].toInt()
         val pages = page.groupValues[2].toIntOrNull()
         val percentValue = percent.groupValues[1].toInt()
-        val (firstLine, lastLine) = when {
-            rows != null -> rows.groupValues[1].toInt() to rows.groupValues[2].toInt()
-            pageNumber == 1 && READER_WARNINGS.any { bottom.contains(it) } -> {
-                val last = percentValue >= 100 || (pages != null && pageNumber >= pages)
-                1 to firstPageLastLine(body, last)
-            }
+        // 行號「目前顯示: 第 a~b 行」；第 1 頁有警告蓋住它的話從第 1 行數，後面幾頁數不出來
+        val firstLine = when {
+            rows != null -> rows.groupValues[1].toInt()
+            pageNumber == 1 && READER_WARNINGS.any { bottom.contains(it) } -> 1
             else -> return Page.Unknown(screen)
         }
-        val progress = ArticleProgress(page = pageNumber, pages = pages, percent = percentValue, firstLine = firstLine, lastLine = lastLine)
-        return Page.ArticleView(screen, body, progress, colors, footerDone = bottom.contains("離開"))
-    }
-
-    /**
-     * 第 1 頁最後一列是第幾行（進度列沒寫的時候）：有標頭的話第 3 列的分隔線不算一行。
-     * 已經是最後一頁的話算到最後一個有字的列（下面空著的不是文章的行）。
-     */
-    private fun firstPageLastLine(body: List<String>, last: Boolean): Int {
-        val separator = body.getOrNull(ArticleText.SEPARATOR_ROW)?.let(ArticleText::isSeparator) == true
-        val row = if (last) body.indexOfLast { it.isNotBlank() }.coerceAtLeast(0) else body.lastIndex
-        return if (separator && row > ArticleText.SEPARATOR_ROW) row else row + 1
+        val separator = ArticleText.separatorRow(firstLine, body)
+        // 標頭下面的分隔線不是文章的一行。列數比行數多幾列，就是有幾列是長行折下來的；沒寫行號的話只認寬度剛好的
+        val last = percentValue >= 100
+        val textRows = if (separator != null) body.filterIndexed { row, _ -> row != separator } else body
+        val shownLast = rows?.groupValues?.get(2)?.toInt()
+        val continued = LineWrap.continuedRows(
+            body = body,
+            first = if (separator != null) separator + 1 else 0,
+            count = shownLast?.let { LineWrap.folds(textRows, lines = it - firstLine + 1, last = last, full = firstLine > 1) } ?: 0..body.size,
+        )
+        // 沒寫行號：這頁用掉幾列，沒到底的話整頁都是（空的也是文章的空行），到底了算到最後一個有字的列
+        val used = if (last) (textRows.indexOfLast { it.isNotBlank() } + 1).coerceAtLeast(1) else textRows.size
+        val bottomLine = shownLast ?: (used - continued.size)
+        // 最下面那行可能還有下半在下一頁：留給下一頁（從它開始）讀整行。整頁只有它的話就只讀得到這些
+        val cut = !last && bottomLine > firstLine && LineWrap.mayContinue(body.last())
+        val progress = ArticleProgress(
+            page = pageNumber,
+            pages = pages,
+            percent = percentValue,
+            firstLine = firstLine,
+            lastLine = if (cut) bottomLine - 1 else bottomLine,
+        )
+        return Page.ArticleView(screen, body, progress, colors, footerDone = bottom.contains("離開"), continued = continued, bottomLine = shownLast)
     }
 
     /**

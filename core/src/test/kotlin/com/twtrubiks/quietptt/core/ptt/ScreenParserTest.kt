@@ -549,11 +549,16 @@ class ScreenParserTest {
         val text = ArticleText.EMPTY + page
         assertTrue(text.complete)
         assertEquals(7, text.lines.size)
-        // 有標頭的第 1 頁、還沒到最後：分隔線不算一行，最後一列是第 22 行（跟「目前顯示: 第 01~22 行」一樣）
+        // 有標頭的第 1 頁、還沒到最後：分隔線不算一行。這頁有一列剛好 77 欄、下一列是全形字開頭，看起來像折行（其實不是），
+        // 進度列沒寫幾行就先當它是：少算一行，讀了下一頁（從第 22 行開始）對過就接得上
         val article = Fixtures.text("article").lines().take(23) +
             "  瀏覽 第 1/3 頁 ( 30%)  ▲此頁內容含移位碼,可能會顯示偽造的系統訊息  (←)離開"
         val first = ScreenParser.parse(Screen.of(article.joinToString("\n"))) as Page.ArticleView
-        assertEquals(1 to 22, first.progress.firstLine to first.progress.lastLine)
+        assertEquals(1 to 21, first.progress.firstLine to first.progress.lastLine)
+        val second = ScreenParser.parse(Fixtures.replay("article-pages")[1]) as Page.ArticleView
+        assertEquals(22, second.progress.firstLine)
+        val known = ArticleText.EMPTY + (ScreenParser.parse(Fixtures.screen("article")) as Page.ArticleView) + second
+        assertEquals(known, ArticleText.EMPTY + first + second)
         // 後面幾頁算不出行號：認不得
         val later = Fixtures.text("mail-system").lines().take(23) + "  瀏覽 第 2/3 頁 ( 60%)  ▲此頁內容會依閱讀者不同,原文未必有您的資料  (←)離開"
         assertTrue(ScreenParser.parse(Screen.of(later.joinToString("\n"))) is Page.Unknown)

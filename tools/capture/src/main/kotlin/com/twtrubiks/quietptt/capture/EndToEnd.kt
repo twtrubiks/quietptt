@@ -231,7 +231,9 @@ private suspend fun jumps(
     say: (String) -> Unit,
 ): Boolean {
     var ok = true
-    fun same(page: Page.ArticleView): Boolean = (text + page).lines == text.lines
+    // 剛好 78 欄的行多的時候，折行斷在哪一列要看隔壁頁（core 的 LineWrap），從別的行開始的頁可能斷得不一樣：比行數與連起來的字
+    fun content(text: ArticleText) = text.lastLine to text.lines.joinToString("") { it.trimEnd() }.filterNot { it.isWhitespace() }
+    fun same(page: Page.ArticleView): Boolean = content(text + page) == content(text)
 
     /**
      * 對不上時印出哪幾行不一樣（看板上公開的內容，最多 25 列、每列前 40 個字）：
@@ -239,7 +241,7 @@ private suspend fun jumps(
      */
     fun showDifferences(page: Page.ArticleView) {
         val merged = text + page
-        if (merged.lines == text.lines) return
+        if (same(page)) return
         if (merged.lines.size != text.lines.size) say("    行數不一樣：一頁一頁翻的 ${text.lines.size} 列，併進這頁之後 ${merged.lines.size} 列")
         val differ = text.lines.indices.filter { merged.lines.getOrNull(it) != text.lines[it] }
         say("    不一樣的有 ${differ.size} 列：")
@@ -266,7 +268,8 @@ private suspend fun jumps(
         val down = step("下一頁的第 $next 行（PgDn）") { session.articlePage(board, ref, line = next) } as Page.ArticleView? ?: return false
         say("  ${down.progress}，跟翻的一樣：${same(down)}")
         showDifferences(down)
-        if (down.progress.firstLine != page.progress.lastLine || !same(down)) ok = false
+        // PgDn 從上一頁最下面那行重新畫起；那行被切在頁尾的話不算讀到（lastLine 少一）
+        if (down.progress.firstLine !in page.progress.lastLine..next || !same(down)) ok = false
     } else {
         say("  文章只有 ${text.lastLine} 行，不試跳到中間")
     }

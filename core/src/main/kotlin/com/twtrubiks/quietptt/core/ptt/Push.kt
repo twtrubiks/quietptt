@@ -157,7 +157,7 @@ fun ArticleText.editableBody(): List<String> {
 
 /**
  * 一則推文在檔案裡的位置（App 的「編輯文章」在推文下面插回應、[Session.editArticle] 的 [PushReply]）：
- * [fromEnd] 是它最後一列離文章最後一行幾行（最後一行是 0）——從後面數，本文裡有折行的長列也不會數歪；
+ * [fromEnd] 是它最後一列離文章最後一行幾行（最後一行是 0）——從後面數，本文改了幾行都不會數歪；
  * [line] 是那一列在文章頁看到的文字，進編輯器之後拿來對（[editorRowShows]）。
  */
 data class PushAnchor(val fromEnd: Int, val line: String)
@@ -370,7 +370,8 @@ private class Columns(private val line: String) {
     }
 }
 
-private fun widthOf(text: String): Int = text.sumOf { if (Screen.isWide(it)) 2 else 1 }
+/** [text] 在終端上佔幾欄（全形字兩欄）。 */
+internal fun widthOf(text: String): Int = text.sumOf { if (Screen.isWide(it)) 2 else 1 }
 
 /** 內容欄（[width] 欄）是不是幾乎填滿了：下一列才可能是被切開的後半。 */
 private fun isFull(content: String, width: Int): Boolean = widthOf(content.trimEnd()) >= width - FULL_SLACK

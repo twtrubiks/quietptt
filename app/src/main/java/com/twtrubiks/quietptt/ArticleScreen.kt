@@ -309,8 +309,9 @@ fun ArticleScreen(
         moreError = null
         try {
             val page = session.reloadArticle(board, article, search, row)
-            val first = ArticleText.EMPTY + page
-            var next = if (old.lines.take(first.lines.size) == first.lines) old + page else first
+            // 併進去再比：太長的行折在哪幾列要跟下一頁對過才準，只看第一頁可能斷在別的地方
+            val merged = old + page
+            var next = if (merged.lines == old.lines) merged else ArticleText.EMPTY + page
             if ((toEnd || old.end != null) && !page.progress.isLast) next += session.articleEnd(board, article, search, row)
             text = next
             if (toEnd) {

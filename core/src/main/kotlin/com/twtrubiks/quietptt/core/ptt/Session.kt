@@ -963,6 +963,7 @@ class Session(
      * 是下一頁的（從現在這頁最後一行之後的 22 行內）按 PgDn（真機確認的翻法）；其他的用 pmore 的「跳至此行」：`:` 行號 Enter
      * （pttbbs `pmore_cmd_goto_line`，那一行排在第一列；BePTT 讀文章也這樣跳），第 1 行按 Home。
      * 最後幾頁對齊文章結尾，所以回傳的那頁可能從更前面開始；[line] 超過文章結尾的話回傳最後一頁。
+     * 太長的行折成好幾列的時候一頁露出的行比較少，翻一次可能還沒露出那行：往下翻到有為止（[pageDownTo]）。
      * 不在文章裡（終端畫面亂按過、查詢使用者回來）先打開 [article]（停在第一頁），再跳過去。
      */
     suspend fun articlePage(board: String, article: ArticleRef, search: ArticleSearch? = null, line: Int, row: ArticleSummary? = null): Page.ArticleView = navigate {
@@ -970,23 +971,38 @@ class Session(
         when {
             page.covers(line) -> page
             line <= 1 -> pressPage(Keys.HOME, page) { it.progress.firstLine <= 1 }
-            line > page.progress.lastLine && line <= page.progress.lastLine + PAGE_LINES -> pressPage(Keys.PAGE_DOWN, page) { it.covers(line) }
-            else -> pressPage(":" + line + Keys.ENTER, page) { it.covers(line) }
+            line > page.progress.lastLine && line <= page.progress.lastLine + PAGE_LINES -> pageDownTo(page) { it.reaches(line) }
+            else -> pageDownTo(pressPage(":" + line + Keys.ENTER, page) { it.progress != page.progress && it.progress.firstLine <= line }) { it.reaches(line) }
         }
+    }
+
+    /** 從 [page] 起按 PgDn，翻到 [reached] 的那頁或最後一頁；[page] 就是的話不按鍵。一頁一頁都往前，一定會停。 */
+    private suspend fun pageDownTo(page: Page.ArticleView, reached: (Page.ArticleView) -> Boolean): Page.ArticleView {
+        var now = page
+        while (!reached(now) && !now.progress.isLast) {
+            val from = now
+            now = pressPage(Keys.PAGE_DOWN, from) { it.progress.firstLine > from.progress.firstLine }
+        }
+        return now
     }
 
     /**
      * [article] 的最後一頁（App 的「到底」：不用一頁一頁翻過去）：End（pmore `pmore_cmd_end`，照原始碼寫的）。
+     * 最後那頁有折行的話 End 停的地方還沒到底（pmore 照行數算、畫了才知道放不下），再按 PgDn 到 100%。
      * 已經在最後一頁就不按鍵。
      */
     suspend fun articleEnd(board: String, article: ArticleRef, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleView = navigate {
         val page = goToArticle(board, article, search, row)
-        if (page.progress.isLast) page else pressPage(Keys.END, page) { it.progress.isLast }
+        if (page.progress.isLast) return@navigate page
+        pageDownTo(pressPage(Keys.END, page) { it.progress.isLast || it.progress != page.progress }) { it.progress.isLast }
     }
 
     /** 這頁有第 [line] 行（最後一頁的話，[line] 在結尾之後也算）。 */
     private fun Page.ArticleView.covers(line: Int): Boolean =
         progress.firstLine <= line && (line <= progress.lastLine || progress.isLast)
+
+    /** 翻到第 [line] 行了：這頁有，或已經從它後面開始。 */
+    private fun Page.ArticleView.reaches(line: Int): Boolean = covers(line) || progress.firstLine >= line
 
     /**
      * 整篇 [article]（看板長按的「複製全文」）：打開、從第一頁一頁一頁翻到最後接成整篇，再按左鍵退回列表。

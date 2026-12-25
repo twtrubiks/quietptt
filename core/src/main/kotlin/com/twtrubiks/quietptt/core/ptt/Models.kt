@@ -2,6 +2,7 @@ package com.twtrubiks.quietptt.core.ptt
 
 import com.twtrubiks.quietptt.core.terminal.Attr
 import com.twtrubiks.quietptt.core.terminal.ColorSpan
+import java.util.TreeMap
 import kotlin.math.abs
 
 /**
@@ -205,7 +206,9 @@ sealed interface ArticleRef {
 
 /**
  * 文章頁最下面那一列的進度：「瀏覽 第 2/7 頁 ( 11%)  目前顯示: 第 22~44 行」。
- * 很長的文章一開始不知道總頁數（真機：「瀏覽 第 1 頁 (  1%)」），[pages] 是 null。行號從 1 起，是 PTT 算的（標頭的分隔線不算一行）。
+ * 很長的文章一開始不知道總頁數（真機：「瀏覽 第 1 頁 (  1%)」），[pages] 是 null。
+ * 行號從 1 起，是 PTT 算的：標頭的分隔線不算一行，太長的行折成幾列還是一行（[LineWrap]）。
+ * [lastLine] 是這頁讀得到整行的最後一行：最下面那行可能被切在頁尾、下半在下一頁的話不算它（下一頁從它開始）。
  */
 data class ArticleProgress(
     val page: Int,
@@ -214,13 +217,17 @@ data class ArticleProgress(
     val firstLine: Int,
     val lastLine: Int,
 ) {
-    /** 最後一頁了：100%，或已經是第 [pages] 頁。 */
-    val isLast: Boolean get() = percent >= 100 || (pages != null && page >= pages)
+    /**
+     * 整篇都露出來了：100%（pmore 畫到檔案的第幾個 byte）。不能看頁數：有折行的時候已經是「第 7/7 頁」、
+     * 下面還有幾行沒露出來（「( 98%)」），再翻一頁才到底。
+     */
+    val isLast: Boolean get() = percent >= 100
 }
 
 /**
  * 一篇文章到目前為止讀到的內容。[lines] 一列一行、照行號排（第一頁照畫面原樣，含標頭下面那條分隔線）；
  * [numbers] 跟 [lines] 一列對一列，是那列是 PTT 的第幾行（1 起；分隔線不算一行，跟它上面那行同號）。
+ * PTT 折成好幾列的長行在這裡接回一行（[LineWrap]）：哪幾列是折下來的，一頁看不準，跟重疊的隔壁頁（[pages]）對過就確定。
  * 中間可以缺一段（「到底」直接跳到最後一頁、「檢查新推文」只重讀頭尾：[gaps]），缺的那段在 App 上是一列「載入中間的 N 行」。
  * [lastLine] 是從第 1 行起連著讀到第幾行；[end] 是文章的最後一行（看過最後一頁才知道，不然 null）；
  * [complete] 是整篇都有了（看過最後一頁、中間也不缺）。
@@ -251,30 +258,37 @@ data class ArticleText(
     /** 有沒有讀過第 [line] 行。 */
     fun has(line: Int): Boolean = numbers.binarySearch(line) >= 0
 
-    operator fun plus(page: Page.ArticleView): ArticleText {
-        val progress = page.progress
-        // 第一頁的第 3 列是標頭下面的分隔線「───」，不是文章的一行：它之後的列號要少算一
-        val separator = progress.firstLine == 1 && page.body.getOrNull(SEPARATOR_ROW)?.let(::isSeparator) == true
+    /** 讀過的頁（從第幾行開始 → 那頁），[plus] 拿來跟新的一頁對。只是線索，不算內容（不比較）。 */
+    private var pages: TreeMap<Int, ArticleRows> = TreeMap()
+
+    operator fun plus(view: Page.ArticleView): ArticleText {
+        var page = ArticleRows(view)
         // 排序用的鍵：第 n 行是 2n，分隔線是 2×3＋1（排在第 3 行後面、第 4 行前面）
-        val rows = java.util.TreeMap<Int, Row>()
+        val rows = TreeMap<Int, Row>()
         for (i in lines.indices) rows[sortKey(i)] = Row(numbers[i], lines[i], colors.getOrElse(i) { emptyList() })
-        val fresh = ArrayList<Pair<Int, Row>>()
-        for (row in page.body.indices) {
-            val line = when {
-                separator && row == SEPARATOR_ROW -> {
-                    fresh += SEPARATOR_KEY to Row(SEPARATOR_ROW, page.body[row], page.colors.getOrElse(row) { emptyList() })
-                    continue
-                }
-                separator && row > SEPARATOR_ROW -> progress.firstLine + row - 1
-                else -> progress.firstLine + row
-            }
-            if (line > progress.lastLine) continue
-            fresh += line * 2 to Row(line, page.body[row], page.colors.getOrElse(row) { emptyList() })
+        // 上面那頁跟這頁有重疊：這頁的第一行在它的哪一列對得出來
+        val upper = pages.lowerEntry(page.firstLine)?.value
+        val aboveThis = upper?.let { LineWrap.linesAbove(it, page) }
+        if (aboveThis != null) page = LineWrap.aligned(page, upper, aboveThis)
+        // 下面那頁已經讀過、也對得起來：這頁只放到它的第一行之前；它是最後一頁的話折了哪幾列現在才數得準，重放一次
+        val below = pages.higherEntry(page.firstLine)?.value
+        val above = below?.let { LineWrap.linesAbove(page, it) }
+        val lower = if (above != null) LineWrap.aligned(below, page, above) else null
+        if (aboveThis != null) {
+            // 上面那頁在這頁第一行之前的行重放一次，後面的換成這頁的（下面那頁的行留著：這頁不會放到那裡）
+            val replaced = minOf(upper.lastLine, lower?.let { it.firstLine - 1 } ?: upper.lastLine)
+            for (line in page.firstLine..replaced) rows.remove(line * 2)
+            rows.put(upper, aboveThis.rows, aboveThis.continued, page.firstLine - 1)
         }
-        for ((key, row) in fresh) rows[key] = row
+        if (above != null && lower != null) {
+            rows.put(page, above.rows, above.continued, lower.firstLine - 1)
+            if (lower.isLast) rows.put(lower, lower.body.size, lower.continued, lower.lastLine)
+        } else {
+            rows.put(page, page.body.size, page.continued, page.lastLine)
+        }
         val newEnd = when {
-            progress.isLast -> progress.lastLine
-            end != null && progress.lastLine > end -> null
+            page.isLast -> page.lastLine
+            end != null && page.lastLine > end -> null
             else -> end
         }
         val kept = if (newEnd == null) rows.values.toList() else rows.values.filter { it.number <= newEnd }
@@ -289,7 +303,32 @@ data class ArticleText(
             colors = kept.map { it.colors },
             numbers = kept.map { it.number },
             end = newEnd,
-        )
+        ).also { next ->
+            next.pages = TreeMap(pages)
+            next.pages[page.firstLine] = page
+            if (lower != null) next.pages[lower.firstLine] = lower
+        }
+    }
+
+    /** 把 [page] 的前 [count] 列照行號放進去，到第 [lastLine] 行為止；[continued] 的列接回上一列那行，不算新的一行。 */
+    private fun TreeMap<Int, Row>.put(page: ArticleRows, count: Int, continued: Set<Int>, lastLine: Int) {
+        var line = page.firstLine - 1
+        for (row in 0 until count) {
+            val text = page.body[row]
+            val spans = page.colors.getOrElse(row) { emptyList() }
+            if (row == page.separator) {
+                this[SEPARATOR_KEY] = Row(SEPARATOR_ROW, text, spans)
+                continue
+            }
+            val head = if (row in continued) this[line * 2] else null
+            if (head != null) {
+                val before = head.text + " ".repeat(LineWrap.padding(page.body[row - 1], text))
+                this[line * 2] = Row(line, before + text, head.colors + LineWrap.shift(spans, before.length))
+                continue
+            }
+            if (++line > lastLine) break
+            this[line * 2] = Row(line, text, spans)
+        }
     }
 
     /** 第 [index] 列的排序鍵（[plus]）：跟上一列同號的是分隔線。 */
@@ -307,11 +346,39 @@ data class ArticleText(
     companion object {
         val EMPTY = ArticleText(emptyList(), 0, complete = false, colors = emptyList())
 
-        internal const val SEPARATOR_ROW = 3
+        /** 標頭三行，分隔線畫在第 3 行與第 4 行中間。 */
+        private const val SEPARATOR_ROW = 3
         private const val SEPARATOR_KEY = SEPARATOR_ROW * 2 + 1
 
-        internal fun isSeparator(text: String) = text.isNotBlank() && text.trim().all { it == '─' }
+        /** 標頭下面的分隔線在 [body] 的哪一列，沒有是 null。第一頁在第 3 列；很短的文章，最後一頁可能從第 2～4 行開始，也看得到它。 */
+        internal fun separatorRow(firstLine: Int, body: List<String>): Int? =
+            (SEPARATOR_ROW - (firstLine - 1)).takeIf { it >= 0 && body.getOrNull(it)?.let(::isSeparator) == true }
+
+        private fun isSeparator(text: String) = text.isNotBlank() && text.trim().all { it == '─' }
     }
+}
+
+/**
+ * [Page.ArticleView] 裡 [ArticleText] 要記著的部分：字、顏色、行號。不留 [Page.ArticleView.screen]（一格一格的畫面很大，一篇可以有好幾百頁）。
+ * [continued] 是接續上一列的列；前 [shared] 列跟上面那頁重疊、已經對過了，裡面接續上一列的是 [sharedContinued]（[LineWrap.aligned]）。
+ */
+internal data class ArticleRows(
+    val body: List<String>,
+    val colors: List<List<ColorSpan>>,
+    val firstLine: Int,
+    val lastLine: Int,
+    val isLast: Boolean,
+    val bottomLine: Int?,
+    val continued: Set<Int>,
+    val shared: Int = 0,
+    val sharedContinued: Set<Int> = emptySet(),
+) {
+    constructor(view: Page.ArticleView) : this(
+        view.body, view.colors, view.progress.firstLine, view.progress.lastLine, view.progress.isLast, view.bottomLine, view.continued,
+    )
+
+    /** 標頭下面的分隔線「───」在 [body] 的哪一列（它不是文章的一行），沒有是 null。 */
+    val separator: Int? = ArticleText.separatorRow(firstLine, body)
 }
 
 /**

@@ -187,6 +187,10 @@ sealed interface Page {
          * 進度列最後畫：看到「離開」就是整頁都到了，不用再等畫面安靜（`Session.pressPage`）。
          */
         val footerDone: Boolean = true,
+        /** [body] 裡接續上一列的列（列號）：太長的行被 PTT 折成好幾列，它們跟上一列是同一行（[LineWrap]）。 */
+        val continued: Set<Int> = emptySet(),
+        /** 進度列寫的最後一行（[ArticleProgress.lastLine] 可能少一）；沒寫（被警告蓋住）是 null。 */
+        val bottomLine: Int? = progress.lastLine,
     ) : Page
 
     /** 「您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]? 」（pttbbs `comment`，按 `X` 之後）。 */
