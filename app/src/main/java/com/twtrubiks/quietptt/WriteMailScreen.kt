@@ -1,6 +1,5 @@
 package com.twtrubiks.quietptt
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,6 +53,7 @@ import kotlinx.coroutines.launch
  * 送出走 App 的 scope（離開這一頁也要把 PTT 那邊的流程走完，不能留在編輯器裡），送的時候不給返回。
  * 寄好了 toast 說寄給誰、回上一頁（[onDone]）。失敗顯示原因、「重試」、「切到終端畫面」；
  * 存檔之後才出錯（[MailUnconfirmedException]）可能已經寄出去了，不給重試。
+ * 打了東西還沒寄就要走（返回鍵、左上角、「取消」、橫著滑）：先問（取消／離開），寫信沒有草稿。
  * 記了兩組以上帳號時，標題下面一行「以 代號 寄出」（[signedAs]）。
  */
 @Composable
@@ -78,6 +78,7 @@ fun WriteMailScreen(
     var backup by rememberSaveable { mutableStateOf(false) }
     var signatureOpen by rememberSaveable { mutableStateOf(false) }
     var confirmOpen by rememberSaveable { mutableStateOf(false) }
+    var leaveOpen by rememberSaveable { mutableStateOf(false) }
     // 送出途中頁面重建（轉螢幕、切到別的 App 被收掉）也是同一份：寄好了照樣回上一頁，還在寄照樣轉圈
     val sending = rememberPending { Sending() }
 
@@ -116,10 +117,16 @@ fun WriteMailScreen(
         }
     }
     LaunchedEffect(sending.done) { if (sending.done) onDone() }
-    BackHandler(enabled = sending.active) {}
+
+    // 打了東西還沒寄就要走（返回鍵、左上角、「取消」、橫著滑）：先問，寫信沒有草稿
+    val guarded = !sending.active && !sending.done && mailTyped(recipient, title, body, reply?.author ?: initialTo.orEmpty(), defaultTitle)
+    fun leave() {
+        if (guarded) leaveOpen = true else onBack()
+    }
+    LeaveGuard(busy = sending.active, unsaved = guarded) { leaveOpen = true }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar(if (reply == null) "寫信" else "回信", onBack = if (sending.active) null else onBack, subtitle = signedAs?.let { "以 $it 寄出" }) {
+        AppBar(if (reply == null) "寫信" else "回信", onBack = if (sending.active) null else ::leave, subtitle = signedAs?.let { "以 $it 寄出" }) {
             TerminalButton(onTerminal)
         }
         if (sending.active) {
@@ -186,7 +193,7 @@ fun WriteMailScreen(
             )
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onBack) { Text("取消") }
+                TextButton(onClick = ::leave) { Text("取消") }
                 TextButton(
                     onClick = { confirmOpen = true },
                     enabled = problem == null && !sending.unconfirmed,
@@ -196,6 +203,18 @@ fun WriteMailScreen(
         }
     }
 
+    if (leaveOpen) {
+        DiscardDialog(
+            text = "寫信沒有草稿，離開後打的字就不見了。",
+            label = "離開",
+            tag = "mail_discard",
+            onCancel = { leaveOpen = false },
+            onDiscard = {
+                leaveOpen = false
+                onBack()
+            },
+        )
+    }
     if (signatureOpen) {
         ChoiceDialog(
             title = "簽名檔",
@@ -277,6 +296,13 @@ fun replyTitle(listed: String): String {
 }
 
 private val REPLY_PREFIXES = listOf("Re:", "Fw:", "R:", "轉 ")
+
+/**
+ * 寫信頁有沒有打東西（離開前要不要問）：收件人、標題跟預填的（[initialTo]、[defaultTitle]）不一樣，或寫了內文。
+ * 只是把預填的刪掉不算；簽名檔、引用原文、自存底稿換了也不算。
+ */
+fun mailTyped(to: String, title: String, body: String, initialTo: String, defaultTitle: String): Boolean =
+    body.isNotBlank() || (to.isNotBlank() && to != initialTo) || (title.isNotBlank() && title.trim() != defaultTitle.trim())
 
 /** 確認對話框的內容：收件人、標題、內文前 60 字。 */
 fun mailSummary(to: String, title: String, body: String): String {

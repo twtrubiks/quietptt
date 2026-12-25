@@ -1,6 +1,5 @@
 package com.twtrubiks.quietptt
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +18,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -124,19 +122,13 @@ fun ReplyPostScreen(
         }
     }
     LaunchedEffect(sending.done) { if (sending.done) onDone() }
-    BackHandler(enabled = sending.active) {}
 
     // 打了東西還沒送就要走（返回鍵、左上角、「取消」、橫著滑）：先問要不要保留草稿。標題是預填的，沒改過不算
     val guarded = !sending.active && !sending.done && worthKeeping(if (titleChanged) newTitle else "", body, container.bodyTemplate.value)
     fun leave() {
         if (guarded) leaveOpen = true else onBack()
     }
-    BackHandler(enabled = guarded) { leaveOpen = true }
-    val backGuard = LocalBackGuard.current
-    DisposableEffect(guarded) {
-        backGuard.value = if (guarded) ({ leaveOpen = true }) else null
-        onDispose { backGuard.value = null }
-    }
+    LeaveGuard(busy = sending.active, unsaved = guarded) { leaveOpen = true }
 
     Column(Modifier.fillMaxSize()) {
         AppBar("回文", onBack = if (sending.active) null else ::leave, subtitle = signedAs?.let { "以 $it 回文" }) {

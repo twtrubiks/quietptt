@@ -375,6 +375,7 @@ fun QuietPttApp() {
                         val ready = stackOwner == owner || keepStack
                         val route = if (ready) stack.last() else Route.Favorites
                         val shownRoute by rememberUpdatedState(route)
+                        val backGuard = LocalBackGuard.current
                         // collectLatest：PTT 不寫了（信讀完）就取消正在顯示的 Snackbar
                         LaunchedEffect(session) {
                             session.newMail.collectLatest { newMail ->
@@ -388,10 +389,10 @@ fun QuietPttApp() {
                                     withDismissAction = true,
                                     duration = SnackbarDuration.Long,
                                 )
-                                if (result == SnackbarResult.ActionPerformed) openMail()
+                                // 跳出來之後才進發文、回文、編輯、寫信頁打字的：跟橫著滑一樣先問，不直接丟掉
+                                if (result == SnackbarResult.ActionPerformed) backGuard.value?.invoke() ?: openMail()
                             }
                         }
-                        val backGuard = LocalBackGuard.current
                         // 橫著滑回上一頁（BePTT 的滑動退出）：首頁沒得退；終端畫面自己要橫向捲，不包
                         if (ready) {
                             SwipeBackBox(

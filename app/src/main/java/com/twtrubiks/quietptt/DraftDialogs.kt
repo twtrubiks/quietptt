@@ -39,3 +39,15 @@ fun KeepDraftDialog(onCancel: () -> Unit, onDiscard: () -> Unit, onKeep: () -> U
         dismissButton = { TextButton(onClick = onCancel) { Text("取消") } },
     )
 }
+
+/** 沒有草稿的頁（編輯文章、寫信）打了東西就要走：說清楚會不見（[text]）。「取消」留在這一頁（[onCancel]）、[label] 才走（[onDiscard]）。 */
+@Composable
+fun DiscardDialog(text: String, label: String, tag: String, onCancel: () -> Unit, onDiscard: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("離開") },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = onDiscard, modifier = Modifier.testTag(tag)) { Text(label) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } },
+    )
+}

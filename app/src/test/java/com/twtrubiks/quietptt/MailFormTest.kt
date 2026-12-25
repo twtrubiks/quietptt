@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 寫信頁：收件人與標題的檢查、回信預設的標題、確認對話框的內容、哪些信回得了。 */
+/** 寫信頁：收件人與標題的檢查、回信預設的標題、離開前問不問、確認對話框的內容、哪些信回得了。 */
 class MailFormTest {
     @Test
     fun recipientMustBeAPttId() {
@@ -45,6 +45,22 @@ class MailFormTest {
         val summary = mailSummary("someone", "你好", "a".repeat(70))
         assertTrue(summary.startsWith("收件人：someone\n標題：你好\n內文：" + "a".repeat(60) + "…"))
         assertTrue(mailSummary("someone", "你好", "").contains("（空白）"))
+    }
+
+    @Test
+    fun leavingAsksOnlyWhenSomethingWasTyped() {
+        // 新的一封：什麼都沒打
+        assertFalse(mailTyped("", "", "", "", ""))
+        assertFalse(mailTyped("", " ", " \n", "", ""))
+        assertTrue(mailTyped("someone", "", "", "", ""))
+        assertTrue(mailTyped("", "你好", "", "", ""))
+        assertTrue(mailTyped("", "", "內文", "", ""))
+        // 回信、寄信給作者：預填的不算，刪空了也不算，改過才算
+        assertFalse(mailTyped("author", "Re: 標題", "", "author", "Re: 標題"))
+        assertFalse(mailTyped("", "", "", "author", "Re: 標題"))
+        assertTrue(mailTyped("other", "Re: 標題", "", "author", "Re: 標題"))
+        assertTrue(mailTyped("author", "Re: 改過的標題", "", "author", "Re: 標題"))
+        assertTrue(mailTyped("author", "Re: 標題", "內文", "author", "Re: 標題"))
     }
 
     @Test

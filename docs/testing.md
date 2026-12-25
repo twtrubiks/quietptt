@@ -30,7 +30,7 @@
     真機的 `y` 提示、回文表單（`reply-prompt`、`reply-form*`）在 `RealActionScreensTest` 認，列號、字跟照原始碼排的一樣
   - `FakeEditor`：照 pttbbs `edit.c` 寫的假編輯器（游標、插入、刪行、一行滿 511 byte 怎麼切），`ActionsTest`（編輯文章、推文下面的回應）、
     `ReplyPostTest`、`MailWriteTest` 共用：打一段 312 個中文字的，下面的推文、「※ 引述」都要完整
-- `app/src/test/`：`CleanManifestTest`（守門）、`ArticleListTest`（點哪一列送哪篇）、`MailFormTest`（寫信頁：收件人、標題長度、回信的預設標題）、
+- `app/src/test/`：`CleanManifestTest`（守門）、`ArticleListTest`（點哪一列送哪篇）、`MailFormTest`（寫信頁：收件人、標題長度、回信的預設標題、離開前問不問）、
   `ReplyPostFormTest`（回文頁：預填的標題、改過的標題長度、內文不能空）
 - SSH 那邊只能在真機或 CI 測
 

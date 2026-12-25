@@ -1,6 +1,5 @@
 package com.twtrubiks.quietptt
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +61,8 @@ import com.twtrubiks.quietptt.core.ptt.pushAnchors
  * 點一則推文：突顯同一個人的推文，並在它下面開一個輸入框寫回應（可以開好幾個；空的再點一次或按框裡的 ✕ 收起來）。
  * 「儲存」在畫面最下面固定的一列（捲到哪都按得到），旁邊寫著改了什麼（本文、幾則回應）；本文與回應一次存。
  * 存檔時回應插在那則推文下面（[PushReply]，位置是 [pushAnchors]）。推文是一進來讀到的那些，編輯途中新來的不會自己出現。
+ *
+ * 改了東西還沒存就要走（返回鍵、左上角、橫著滑）：先問「修改還沒存檔，離開就不見了。」（取消／捨棄修改）。編輯沒有草稿。
  */
 @Composable
 fun EditArticleScreen(
@@ -100,6 +101,7 @@ fun EditArticleScreen(
     val author = remember(article) { article?.author }
     var body by rememberSaveable(board, index) { mutableStateOf<String?>(null) }
     var confirmOpen by rememberSaveable { mutableStateOf(false) }
+    var leaveOpen by rememberSaveable { mutableStateOf(false) }
     var highlighted by rememberSaveable(board, index) { mutableStateOf<String?>(null) }
     // 第幾則推文下面要插的回應（開著輸入框的都在裡面，還沒打字的是空字串）
     var replies by rememberSaveable(board, index) { mutableStateOf(HashMap<Int, String>()) }
@@ -116,10 +118,22 @@ fun EditArticleScreen(
         saving.launch(container) { session.editArticle(board, index, old, article?.lineAfterBody(), new, inserts, search, original) }
     }
     LaunchedEffect(saving.done) { if (saving.done) onDone() }
-    BackHandler(enabled = saving.active) {}
+
+    // 本文改過沒有。頁面重建（轉螢幕、從終端畫面回來）要重讀文章，讀好之前沒有原文可以比，照上次比的
+    var bodyWasChanged by rememberSaveable(board, index) { mutableStateOf(false) }
+    val bodyChanged = if (oldBody == null || body == null) bodyWasChanged else body != oldBody.joinToString("\n")
+    LaunchedEffect(bodyChanged) { bodyWasChanged = bodyChanged }
+    val replyCount = replies.values.count { it.isNotBlank() }
+
+    // 改了東西還沒存就要走（返回鍵、左上角、橫著滑）：先問
+    val guarded = !saving.active && !saving.done && (bodyChanged || replyCount > 0)
+    fun leave() {
+        if (guarded) leaveOpen = true else onBack()
+    }
+    LeaveGuard(busy = saving.active, unsaved = guarded) { leaveOpen = true }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("編輯文章", onBack = if (saving.active) null else onBack) {
+        AppBar("編輯文章", onBack = if (saving.active) null else ::leave) {
             TerminalButton(onTerminal)
         }
         val text = body
@@ -137,8 +151,6 @@ fun EditArticleScreen(
             else -> {
                 val colors = pushColors()
                 val images = remember(session, board, index) { OpenedImages() }
-                val bodyChanged = oldBody != null && text != oldBody.joinToString("\n")
-                val replyCount = replies.values.count { it.isNotBlank() }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("edit_list")) {
                     item(key = "editor") {
                         Column(Modifier.padding(16.dp)) {
@@ -288,6 +300,18 @@ fun EditArticleScreen(
                 ) { Text("儲存") }
             },
             dismissButton = { TextButton(onClick = { confirmOpen = false }) { Text("取消") } },
+        )
+    }
+    if (leaveOpen) {
+        DiscardDialog(
+            text = "修改還沒存檔，離開就不見了。",
+            label = "捨棄修改",
+            tag = "edit_discard",
+            onCancel = { leaveOpen = false },
+            onDiscard = {
+                leaveOpen = false
+                onBack()
+            },
         )
     }
 }

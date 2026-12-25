@@ -1,5 +1,6 @@
 package com.twtrubiks.quietptt
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -8,12 +9,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -52,10 +55,30 @@ fun swipeGoesBack(dragged: Float, width: Float, velocity: Float, mode: SwipeBack
 }
 
 /**
- * 最上面那一頁要攔「橫著滑回上一頁」時放的（發文頁打了字還沒送：先問要不要保留草稿）；null 就直接退。
+ * 最上面那一頁要攔「橫著滑回上一頁」與新信提醒的「看信」時放的（[LeaveGuard]）；null 就直接退。
  * 整個 App 一個（預設值那一個），放的那一頁離開時自己清掉。
  */
 val LocalBackGuard = staticCompositionLocalOf { mutableStateOf<(() -> Unit)?>(null) }
+
+/**
+ * 打字的頁（發文、回文、寫信、編輯文章）攔離開，系統返回鍵與橫著滑一樣：
+ * 送出、存檔途中（[busy]）不理；打了東西還沒送（[unsaved]）叫 [onAsk]，那一頁自己問；都不是就不攔。
+ * 左上角返回與「取消」是那一頁自己的按鈕，自己接。
+ */
+@Composable
+fun LeaveGuard(busy: Boolean, unsaved: Boolean, onAsk: () -> Unit) {
+    val ask by rememberUpdatedState(onAsk)
+    BackHandler(enabled = busy || unsaved) { if (!busy) ask() }
+    val backGuard = LocalBackGuard.current
+    DisposableEffect(busy, unsaved) {
+        backGuard.value = when {
+            busy -> ({})
+            unsaved -> ({ ask() })
+            else -> null
+        }
+        onDispose { backGuard.value = null }
+    }
+}
 
 /**
  * 包住一頁：照 [mode] 的方向橫著拖，頁面跟著手指移，放手時 [swipeGoesBack] 說要退就叫 [onBack]，不然彈回去。
