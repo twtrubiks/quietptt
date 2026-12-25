@@ -1,5 +1,6 @@
 package com.twtrubiks.quietptt
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,6 +43,7 @@ import com.twtrubiks.quietptt.core.summary.SummaryModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,7 +76,8 @@ class SummaryAsk(val id: Int, val question: String) {
 }
 
 /**
- * 文章頁的「AI 摘要」：一篇文章一個，跟著文章頁（離開文章就丟，不存手機）。
+ * 文章頁的「AI 摘要」：一篇文章一個，放在 [PendingSends]：跟著文章頁在 stack 上的時間活，頁面重建（轉螢幕、上面疊了別頁、
+ * 背景斷線後重登）還在，離開文章才丟（[close]）；不存手機。
  *
  * 按了才做：整篇還沒讀完就先讀完（[SummaryPhase.READING]），再把整篇的字送給 Claude（[SummaryPhase.WRITING]，
  * `ClaudeClient.summarize`），模型邊寫 [text] 邊長。在 App 的 scope 裡跑：讀整篇那段要把 PTT 的流程走完（翻到底、退回列表），
@@ -83,7 +87,7 @@ class SummaryAsk(val id: Int, val question: String) {
  * 追問不重讀文章；重新摘要（[start]）會把問答清掉。
  */
 @Stable
-class SummaryJob {
+class SummaryJob : AutoCloseable {
     /** 摘要頁開著。 */
     var open by mutableStateOf(false)
     var phase by mutableStateOf(SummaryPhase.IDLE)
@@ -101,7 +105,7 @@ class SummaryJob {
     var model by mutableStateOf(SummaryModel.SONNET)
         private set
 
-    /** 做完之後要另外說的：文章太長只摘要了前面、摘要被切斷。 */
+    /** 摘要下面要另外說的：文章太長只摘要了前面、摘要被切斷、按了「停止」只寫到一半。 */
     var note by mutableStateOf<String?>(null)
         private set
     var error by mutableStateOf<String?>(null)
@@ -116,6 +120,10 @@ class SummaryJob {
     /** 上一題沒答成的原因。 */
     var askError by mutableStateOf<String?>(null)
         private set
+
+    /** 問答變長時摘要頁跟著捲到最下面（[keepsFollowing]）。問了新的一題、沒答成的原因出來就跟；使用者自己往上捲就不跟。 */
+    var following by mutableStateOf(true)
+        internal set
 
     val running: Boolean get() = phase == SummaryPhase.READING || phase == SummaryPhase.WRITING
 
@@ -139,6 +147,7 @@ class SummaryJob {
         askJob?.cancel()
         asks.clear()
         askError = null
+        following = true
         sent = null
         phase = SummaryPhase.READING
         text = ""
@@ -164,6 +173,8 @@ class SummaryJob {
                 sentBoard = board
                 phase = SummaryPhase.DONE
             } catch (e: CancellationException) {
+                // 寫出來的字留著，下面說只寫到一半
+                if (text.isNotEmpty()) note = "已經停止，只寫到這裡"
                 phase = SummaryPhase.IDLE
                 throw e
             } catch (e: Exception) {
@@ -187,6 +198,7 @@ class SummaryJob {
         asks += ask
         question = ""
         askError = null
+        following = true
         // AppContainer.scope 沒有例外處理器：例外一律在這裡接住
         askJob = container.scope.launch {
             try {
@@ -202,6 +214,7 @@ class SummaryJob {
                 throw e
             } catch (e: Exception) {
                 askError = e.message ?: e::class.simpleName
+                following = true
                 giveBack(ask)
             }
         }
@@ -222,18 +235,62 @@ class SummaryJob {
         job?.cancel()
         askJob?.cancel()
     }
+
+    /** 離開文章了（[PendingSends.forget]）。 */
+    override fun close() = cancel()
+}
+
+/**
+ * 摘要頁捲到 [value]（最底是 [max]）之後，還要不要跟著變長的問答捲到最下面。[following] 是現在有沒有在跟，[seen] 是上一次看到捲在哪。
+ * 在最底就跟；位置變小是使用者往上捲，不拉回去；內容變長（位置沒動、最底變遠）不算。
+ */
+internal fun keepsFollowing(following: Boolean, seen: Int, value: Int, max: Int): Boolean = when {
+    value >= max -> true
+    value < seen -> false
+    else -> following
+}
+
+/** 問答變長（還沒答完、答完）時跟著捲到最下面，見 [SummaryJob.following]。沒有問答（只有摘要）時不捲：摘要從頭看。 */
+private suspend fun followAnswers(job: SummaryJob, scroll: ScrollState) {
+    var seen = scroll.value
+    // 等排版好了、最底真的變遠了才捲：照回答的字變了就捲的話，拿到的是排版之前的最底，最後一行會留在輸入框下面
+    fun asked() = job.asks.isNotEmpty() || job.askError != null
+    snapshotFlow { listOf(scroll.value, scroll.maxValue, asked(), job.following, scroll.isScrollInProgress) }.collect {
+        val max = scroll.maxValue
+        if (max == Int.MAX_VALUE) return@collect // 還沒排版過
+        job.following = keepsFollowing(job.following, seen, scroll.value, max)
+        seen = scroll.value
+        // 手指還在捲就先不動，放開之後再看一次
+        if (asked() && job.following && seen < max && !scroll.isScrollInProgress) {
+            try {
+                scroll.scrollTo(max)
+            } catch (e: CancellationException) {
+                // 剛好在這時開始用手指捲：讓給他。是這一頁收掉的話照樣停
+                currentCoroutineContext().ensureActive()
+            }
+            seen = scroll.value
+        }
+    }
 }
 
 /**
  * 「AI 摘要」那一頁（蓋滿整個畫面的對話框，返回鍵或「←」收起來）：讀整篇、等模型時轉圈；模型開始寫就邊寫邊顯示；
  * 摘要下面一行小字說是誰寫的、依哪幾行。字跟文章本文一樣大，跟著「文章字級」，可以長按選字。
- * 右上的按鈕照狀態：模型在寫是「停止」、做完是「重新摘要」與「複製」、失敗是「重試」。
+ * 右上的按鈕照狀態：模型在寫是「停止」、做完是「重新摘要」與「複製」、失敗是「重試」；停在一半是「重新摘要」，寫出來的留著。
+ * [canStart]：文章頁讀到文章了，才能（重新）摘要；頁面重建之後文章要再打開一次，那幾秒先不能按。
  *
- * 摘要做完之後最下面有一列輸入框與「問」：問這篇文章或摘要（[onAsk]），問答接在摘要下面往下長、自己捲到底；
+ * 摘要做完之後最下面有一列輸入框與「問」：問這篇文章或摘要（[onAsk]），問答接在摘要下面往下長、自己捲到底（自己往上捲了就不拉回去）；
  * 模型在答時「問」變成「停止」。
  */
 @Composable
-fun SummaryPage(job: SummaryJob, onRestart: () -> Unit, onAsk: () -> Unit, onCopy: (String) -> Unit, onDismiss: () -> Unit) {
+fun SummaryPage(
+    job: SummaryJob,
+    canStart: Boolean,
+    onRestart: () -> Unit,
+    onAsk: () -> Unit,
+    onCopy: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     Dialog(
         onDismissRequest = onDismiss,
         // 蓋滿整個視窗；系統列與鍵盤的位置自己讓（safeDrawingPadding）
@@ -247,22 +304,18 @@ fun SummaryPage(job: SummaryJob, onRestart: () -> Unit, onAsk: () -> Unit, onCop
                             TextButton(onClick = job::cancel, modifier = Modifier.testTag("summary_stop")) { Text("停止") }
                         // 還在答追問時先不給重做：重做會把問答清掉
                         job.phase == SummaryPhase.DONE && !job.asking -> {
-                            TextButton(onClick = onRestart, modifier = Modifier.testTag("summary_again")) { Text("重新摘要") }
+                            TextButton(onClick = onRestart, enabled = canStart, modifier = Modifier.testTag("summary_again")) { Text("重新摘要") }
                             TextButton(onClick = { onCopy(job.text) }, modifier = Modifier.testTag("summary_copy")) { Text("複製") }
                         }
                         job.phase == SummaryPhase.FAILED || job.phase == SummaryPhase.IDLE ->
-                            TextButton(onClick = onRestart, modifier = Modifier.testTag("summary_retry")) {
-                                Text(if (job.phase == SummaryPhase.FAILED) "重試" else "開始摘要")
+                            TextButton(onClick = onRestart, enabled = canStart, modifier = Modifier.testTag("summary_retry")) {
+                                Text(if (job.phase == SummaryPhase.FAILED) "重試" else if (job.text.isEmpty()) "開始摘要" else "重新摘要")
                             }
                         else -> {}
                     }
                 }
                 val scroll = rememberScrollState()
-                // 問了新的一題、回答變長：捲到最下面
-                val last = job.asks.lastOrNull()
-                LaunchedEffect(job.asks.size, last?.answer, job.askError) {
-                    if (last != null || job.askError != null) scroll.scrollTo(scroll.maxValue)
-                }
+                LaunchedEffect(job, scroll) { followAnswers(job, scroll) }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(16.dp)) {
                     ArticleTextScale { SummaryBody(job) }
                 }
@@ -299,7 +352,7 @@ private fun SummaryBody(job: SummaryJob) {
     val waiting = when {
         job.phase == SummaryPhase.READING -> "正在讀整篇文章…"
         job.phase == SummaryPhase.WRITING && job.text.isEmpty() -> "文章送出去了（${job.lines} 行），等 Claude 回應…"
-        job.phase == SummaryPhase.IDLE -> "還沒有摘要"
+        job.phase == SummaryPhase.IDLE && job.text.isEmpty() -> "還沒有摘要"
         else -> null
     }
     if (waiting != null) Waiting(waiting, spinning = job.running)

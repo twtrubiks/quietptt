@@ -46,7 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -127,7 +126,7 @@ import kotlinx.coroutines.Dispatchers
  *   長按跳出選單：複製內容、複製代號、查詢這個使用者（[UserInfoDialog]）
  * - 本文可以長按選字複製（[SelectionContainer]；推文的長按是選單，不在選取裡）；「⋮」裡「複製全文」把整篇（含標頭與推文）放進剪貼簿
  * - 「⋮」的「AI 摘要」（設定頁填了 Claude API key 才有這一項，[ClaudeKey]）：按了才把整篇讀完、送給 Claude 寫摘要
- *   （[SummaryJob]、[SummaryPage]），做完可以接著問這篇文章或摘要；摘要與問答只留在這一頁，離開文章就丟
+ *   （[SummaryJob]、[SummaryPage]），做完可以接著問這篇文章或摘要；摘要與問答只留在記憶體，離開文章就丟
  * - 「⋮」前四項跟看板長按的選單一樣：「查詢作者資料」（[UserInfoDialog]，查標頭的作者代號）、「查詢文章資訊」（[ArticleInfoDialog]：
  *   按左鍵退回列表按 `Q`，之後往下讀自己走回文章）、「尋找同作者文章」「尋找同標題文章」（[sameAuthor]、[sameTitle]：
  *   用標頭的作者、標題搜（[onSearch]），文章這層換成搜尋結果；這篇就是從同一個搜尋的結果點進來的話不能按）。
@@ -414,9 +413,8 @@ fun ArticleScreen(
     }
     LaunchedEffect(copying.error) { copying.error?.let { context.toast("複製失敗：$it") } }
 
-    // 「AI 摘要」：這篇的摘要留到離開文章；離開時還在等模型就停掉
-    val summary = remember(session, key) { SummaryJob() }
-    DisposableEffect(summary) { onDispose { summary.cancel() } }
+    // 「AI 摘要」：這篇的摘要與問答留到離開文章（那時還在等模型就停掉）。頁面重建（轉螢幕、上面疊了別頁、背景斷線後重登）也是同一份
+    val summary = rememberPending("summary") { SummaryJob() }
 
     /** 開始（或重做）摘要：整篇還沒讀完就先讀完（[Session.wholeArticle]），讀完的整篇順便放上畫面。 */
     fun startSummary() {
@@ -693,6 +691,7 @@ fun ArticleScreen(
     if (summary.open) {
         SummaryPage(
             summary,
+            canStart = current != null,
             onRestart = ::startSummary,
             onAsk = { summary.ask(context.container) },
             onCopy = ::copy,

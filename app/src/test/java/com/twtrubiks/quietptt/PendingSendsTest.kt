@@ -1,5 +1,6 @@
 package com.twtrubiks.quietptt
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -37,5 +38,29 @@ class PendingSendsTest {
         val fresh = pending.of("post-Test") { Sending() }
         assertNotSame(sent, fresh)
         assertFalse(fresh.done)
+    }
+
+    @Test
+    fun onePageCanKeepMoreThanOneThing() {
+        val pending = PendingSends()
+        val deleting = pending.of("article-Test-1") { Sending() }
+        val summary = pending.of("article-Test-1", "summary") { SummaryJob() }
+        summary.question = "打到一半"
+        // 頁面重建：兩件各拿到自己的那一份
+        assertSame(deleting, pending.of("article-Test-1") { Sending() })
+        assertSame(summary, pending.of("article-Test-1", "summary") { SummaryJob() })
+        assertNotSame(summary, pending.of("article-Test-2", "summary") { SummaryJob() })
+    }
+
+    @Test
+    fun leavingThePageClosesWhatIsStillRunning() {
+        val pending = PendingSends()
+        var closed = 0
+        pending.of("article-Test-1") { Sending() }
+        pending.of("article-Test-1", "summary") { AutoCloseable { closed++ } }
+        pending.forget("article-Test-2")
+        assertEquals(0, closed)
+        pending.forget("article-Test-1")
+        assertEquals(1, closed)
     }
 }
