@@ -1022,10 +1022,14 @@ class Session(
         if (now is Page.ArticleView) now = press(Keys.LEFT, now) { it is Page.ArticleList }
         val list = goToList(board, search, from = now) ?: throw RefusedException(NO_RESULTS, _screens.value)
         // 有 [row] 就先移過去看是不是那篇，再按 Q：框裡沒有標題，拿錯了看不出來
-        val at = if (row != null && article is ArticleRef.Numbered) moveTo(list, article.index, row, retitled = search?.kind != SearchKind.AUTHOR) else list
+        val at = when {
+            row == null -> list
+            article is ArticleRef.Numbered -> moveTo(list, article.index, row, retitled = search?.kind != SearchKind.AUTHOR)
+            else -> goToNewest(list)
+        }
         val move = when (article) {
             is ArticleRef.Numbered -> if (row == null && list.cursor != article.index) article.index.toString() + Keys.ENTER else ""
-            is ArticleRef.Pinned -> pinnedKeys(list, article, row)
+            is ArticleRef.Pinned -> pinnedKeys(at, article, row)
         }
         val box = press(move + "Q", at) { it is Page.PressAnyKey && ScreenParser.articleInfo(it.screen) != null }
         val info = ScreenParser.articleInfo(box.screen)!!
@@ -1065,14 +1069,15 @@ class Session(
      * 從 [list] 走到列表最後面（最新的文章與置底文）。pttbbs 每個列表記得游標上次停在哪（`getkeep`），同一條連線再進同一個板
      * 會回到那裡（真機：在 #153870 退出重進，列的是 153860～153879，最新的是 153882），不是第一次進板時的最新那頁。
      * End 把游標移到最後一筆，但游標已經在最後一筆時 PTT 一個字都不回（會等到逾時），所以：
-     * - 看得到置底文、或最下面那列是空的：列表的尾巴就在這頁，不按
+     * - 最下面那列是空的、或游標在置底文上（[Page.ArticleList.showsAllPinned]）：列表的最後一筆就在這頁，不按。
+     *   只看得到置底文不算：最下面可能只露出前幾篇
      * - 游標在這頁最後一列（可能已經是最後一筆）：先上移一列（畫面一定變），再 End（從上一列移過去，畫面也一定變）
      * - 其他：End（後面還有，畫面一定變）
      * 找不到游標就不動（不知道會不會變）。
      */
     private suspend fun goToNewest(list: Page.ArticleList): Page.ArticleList {
         val cursor = list.cursor
-        if (list.showsEnd || cursor == null) return list
+        if (list.showsAllPinned || cursor == null) return list
         val from = if (cursor == list.articles.lastOrNull()?.index && cursor > 1) pressList(Keys.UP, list) else list
         return pressList(Keys.END, from)
     }
@@ -1113,7 +1118,7 @@ class Session(
             page = when (article) {
                 // 作者的搜尋結果每一篇作者都一樣，標題不一樣就不能當成是改過標題
                 is ArticleRef.Numbered -> enterArticle(moveTo(back, article.index, row, retitled = search?.kind != SearchKind.AUTHOR), "", article)
-                is ArticleRef.Pinned -> enterArticle(back, pinnedKeys(back, article, row), article)
+                is ArticleRef.Pinned -> goToNewest(back).let { enterArticle(it, pinnedKeys(it, article, row), article) }
             }
         }
         verified = row
@@ -1135,10 +1140,13 @@ class Session(
     /** 這一頁的標頭是不是 [row] 那篇（[ArticleHeader.matches]）；沒有標頭的回 false。 */
     private fun Page.ArticleView.isOf(row: ArticleSummary): Boolean = (ArticleText.EMPTY + this).header?.matches(row) == true
 
-    /** 從列表移到置底文要按的鍵：End、往上數。有 [row] 而且看得到列表的尾巴，就照它現在倒數第幾筆；找不到（置底文換過了）丟 [RefusedException]。 */
-    private suspend fun pinnedKeys(list: Page.ArticleList, article: ArticleRef.Pinned, row: ArticleSummary?): String {
+    /**
+     * 從列表移到置底文要按的鍵：End、往上數。有 [row] 就照它現在倒數第幾筆（[list] 要先走到最後面，[goToNewest]：置底文要全部看得到才數得對）；
+     * 找不到（置底文換過了）丟 [RefusedException]。
+     */
+    private fun pinnedKeys(list: Page.ArticleList, article: ArticleRef.Pinned, row: ArticleSummary?): String {
         if (row == null) return Keys.END + Keys.UP.repeat(article.fromBottom)
-        val pinned = goToNewest(list).articles.filter { it.index == null }.asReversed()
+        val pinned = list.articles.filter { it.index == null }.asReversed()
         val same = pinned.indices.filter { pinned[it].isSameArticle(row) }.minByOrNull { abs(it - article.fromBottom) }
             ?: article.fromBottom.takeIf { pinned.getOrNull(it)?.sameWriting(row) == true }
             ?: throw RefusedException(ARTICLE_GONE, _screens.value)

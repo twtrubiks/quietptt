@@ -300,7 +300,7 @@ fun BoardScreen(
         val first = listState.firstVisibleItemIndex
         val offset = listState.firstVisibleItemScrollOffset
         val before = articles
-        val updated = before.updatedWith(live.articles, newest = live.drawing == Page.Drawing.DONE && live.showsEnd)
+        val updated = before.updatedWith(live.articles, newest = live.drawing == Page.Drawing.DONE && live.showsEnd, allPinned = live.showsAllPinned)
         if (updated != null || fromCache) {
             articles = updated ?: live.articles
             fromCache = false
@@ -767,7 +767,7 @@ sealed interface BoardRow {
 /**
  * 把 [articles]（PTT 的順序：序號由小到大、置底文在最後，見 `mergedWith`）排成畫面上的順序：
  * 置底文在最上面、照 PTT 的順序（跟 BePTT 一樣），接著一般文章**新的在上**。
- * 置底文沒有序號，算它是倒數第幾筆（畫面上看得到置底文，表示那一頁是列表的最後一頁，最後一筆就是最後一篇置底文）。
+ * 置底文沒有序號，算它是倒數第幾筆（[articles] 的置底文是全部的，最後一筆就是 PTT 列表的最後一筆）。
  */
 fun boardRows(articles: List<ArticleSummary>): List<BoardRow.Article> {
     val pinned = articles.filter { it.index == null }

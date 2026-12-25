@@ -114,6 +114,23 @@ class ArticleMergeTest {
     }
 
     @Test
+    fun aPageShowingOnlySomePinnedKeepsTheRest() {
+        // 看過離最後面十來篇的那篇，退回來那頁最下面只露出前幾篇置底文：後面沒露出來的還在，露出來的更新推文數
+        val pinned = listOf(row(null, push = 1, title = "閒聊"), row(null, title = "板規"), row(null, title = "公告"))
+        val listed = (1..30).map { row(it) } + pinned
+        val page = (12..29).map { row(it) } + row(30) + row(null, push = 2, title = "閒聊")
+        val merged = listed.updatedWith(page, newest = true, allPinned = false)!!
+        assertEquals((1..30).toList(), merged.mapNotNull { it.index })
+        assertEquals(listOf("閒聊" to 2, "板規" to null, "公告" to null), merged.filter { it.index == null }.map { it.title to it.pushCount })
+        // 露出兩篇
+        assertEquals(listOf("閒聊", "板規", "公告"), listed.mergedWith(page + row(null, title = "板規"), allPinned = false).takeLast(3).map { it.title })
+        // 第一篇換成別篇了：照位置換掉那篇
+        assertEquals(listOf("新的閒聊", "板規", "公告"), listed.mergedWith(listOf(row(null, title = "新的閒聊")), allPinned = false).takeLast(3).map { it.title })
+        // 全部看得到的那頁：整份照它的
+        assertEquals(listOf("閒聊"), listed.updatedWith(page, newest = true)!!.filter { it.index == null }.map { it.title })
+    }
+
+    @Test
     fun aPageFarAwayDoesNotConnect() {
         // 真機：搜尋結果按左鍵退出來，終端停在結果裡選的那篇所在的頁（153768～153787），App 列的是 153871 起：併進來中間會缺一段
         val listed = (153871..153910).map { row(it) } + row(null)

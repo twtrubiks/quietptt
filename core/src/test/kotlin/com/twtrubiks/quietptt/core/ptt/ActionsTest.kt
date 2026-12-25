@@ -409,6 +409,22 @@ class ActionsTest {
     }
 
     @Test
+    fun aPageShowingOnlySomeOfThePinnedArticlesGoesToTheEndBeforeCounting() = runBlocking {
+        // 看過離最後面十來篇的那篇，退回來那頁最下面只露出第一篇置底文：照那頁數會數成最後一筆（拿到別篇）。先按 End，全部看得到才數
+        val row = ArticleSummary(null, 'm', 7, "7/18", "starskyjth", "[置底] 2024下半年閒聊區")
+        val ptt = bbs(LIST_PARTLY_PINNED)
+        val info = withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt).articleInfo("MobileComm", ArticleRef.Pinned(fromBottom = 1), row = row) }
+        assertEquals("1Zz9_-aB", info.aid)
+        assertEquals(listOf(Keys.END, Keys.END + Keys.UP + "Q", "\r"), ptt.received)
+        // 沒露出來的那篇也找得到
+        val rules = ArticleSummary(null, '!', null, "2/22", "starskyjth", "[公告] MobileComm 板規")
+        val ptt2 = bbs(LIST_PARTLY_PINNED)
+        val session2 = connections.connect(ptt2)
+        assertEquals("1Zz9_-aC", withTimeout(TEST_TIMEOUT_MS) { session2.articleInfo("MobileComm", ArticleRef.Pinned(fromBottom = 0), row = rules) }.aid)
+        assertEquals(listOf(Keys.END, Keys.END + "Q", "\r"), ptt2.received)
+    }
+
+    @Test
     fun articleInfoFromInsideTheArticleLeavesItFirst() = runBlocking {
         // 文章頁「⋮」的「查詢文章資訊」：終端開著那篇，左鍵退回列表（游標就在那篇上，只按 Q），框按掉停在列表；
         // 之後文章頁往下讀，自己再打開那篇（游標還在上面，只按 Enter）
@@ -807,6 +823,9 @@ class ActionsTest {
                 at == LIST && input == "153897\rQ" -> POST_INFO_153897
                 at == LIST && input == "Q" -> POST_INFO_153909
                 at == LIST && input == Keys.END + Keys.UP + "Q" -> POST_INFO_PINNED
+                at == LIST_PARTLY_PINNED && input == Keys.END -> LIST_AT_END
+                at == LIST_AT_END && input == Keys.END + Keys.UP + "Q" -> POST_INFO_PINNED
+                at == LIST_AT_END && input == Keys.END + "Q" -> POST_INFO_RULES
                 at.contains("文章代碼(AID)") && input == "\r" -> LIST
                 // 文章頁「⋮」的「查詢文章資訊」：左鍵退回列表（游標停在剛剛那篇 153909），之後 Enter 再打開
                 at == ARTICLE && input == Keys.LEFT -> LIST
@@ -946,6 +965,13 @@ class ActionsTest {
         val LIST = Fixtures.text("article-list")
         val LIST_HEADER = LIST.lines()[0]
         val LIST_ON_153897 = LIST.replace(">153909", " 153909").replace(" 153897", ">153897")
+        /** 按 End 之後：游標在最後一篇置底文上。 */
+        val LIST_AT_END = LIST.replace(">153909", " 153909").replace("    ★  !", ">   ★  !")
+        /** 離最後面十來篇的那頁（從它前面 10 篇列起）：最下面只露出第一篇置底文，板規在下一頁。 */
+        val LIST_PARTLY_PINNED: String = LIST_ON_153897.lines().toMutableList().also { lines ->
+            lines.add(3, Fixtures.articleRow(153891))
+            lines.removeAt(22 + 1)
+        }.joinToString("\n")
         val LIST_DELETED = replaceRow(LIST_ON_153897, 8, Fixtures.articleRow(153897, push = "34", mark = '+', date = "11/06", author = "-", title = "(本文已被刪除) [chanifa]", cursor = ">"))
         /** 刪掉的那列不留：153897 換成原本的下一篇（mizukawa 的 153898）。 */
         val LIST_REMOVED = replaceRow(LIST_ON_153897, 8, Fixtures.articleRow(153897, push = "12", mark = '+', date = "11/06", author = "mizukawa", title = "[購機] 安卓機選擇", cursor = ">"))
@@ -1000,6 +1026,7 @@ class ActionsTest {
         val POST_INFO_153897 = postInfo(LIST_ON_153897, cursorRow = 8, aid = "1f2-Ab_9", title = "[討論] s24u 綠線案例")
         val POST_INFO_153909 = postInfo(LIST, cursorRow = 20, aid = "1fA0zz-Q", title = "[問題] 谷歌地圖GPS")
         val POST_INFO_PINNED = postInfo(LIST, cursorRow = 21, aid = "1Zz9_-aB", title = "[置底] 2024下半年閒聊區", price = "特殊文章，無價格記錄")
+        val POST_INFO_RULES = postInfo(LIST_AT_END, cursorRow = 22, aid = "1Zz9_-aC", title = "[公告] MobileComm 板規", price = "特殊文章，無價格記錄")
 
         val ARTICLE = Fixtures.text("article")
         val ARTICLE_BODY = ARTICLE.lines().take(23).joinToString("\n")

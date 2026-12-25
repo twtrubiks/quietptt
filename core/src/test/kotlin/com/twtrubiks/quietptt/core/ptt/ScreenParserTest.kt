@@ -6,6 +6,7 @@ import com.twtrubiks.quietptt.core.transport.FakePtt.Companion.replaceRow
 import com.twtrubiks.quietptt.core.transport.FakePtt
 import com.twtrubiks.quietptt.core.terminal.Terminal
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -269,6 +270,26 @@ class ScreenParserTest {
             ),
             page.articles.takeLast(2),
         )
+    }
+
+    @Test
+    fun seeingAPinnedArticleDoesNotMeanSeeingAllOfThem() {
+        // 畫完的一頁：20 列都有（不夠的是空的）、最下面是功能列
+        fun page(rows: List<String>) = articleList(*(rows + List(20 - rows.size) { "" } + " 文章列表  (^P)發表 (y)回應 (X)推文").toTypedArray())
+            .copy(drawing = Page.Drawing.DONE)
+        val numbered = (1..19).map { Fixtures.articleRow(it) }
+        // 游標在一般文章上、整頁滿：下面可能還有置底文
+        val some = page(numbered.dropLast(1) + Fixtures.articleRow(19, cursor = ">") + Fixtures.articleRow(null))
+        assertTrue(some.showsEnd)
+        assertFalse(some.showsAllPinned)
+        // 按 End 走到最後一筆：游標在最下面那篇置底文上
+        val all = page(numbered + Fixtures.articleRow(null, cursor = ">"))
+        assertTrue(all.showsEnd)
+        assertTrue(all.showsAllPinned)
+        // 最下面是空的：全部都在這頁
+        val short = page(numbered.take(11) + Fixtures.articleRow(12, cursor = ">") + Fixtures.articleRow(null))
+        assertTrue(short.showsEnd)
+        assertTrue(short.showsAllPinned)
     }
 
     /** 標題列＋說明＋欄位名稱，下面接 [rows]（用 [Fixtures.articleRow] 照 PTT 的欄位排）。 */

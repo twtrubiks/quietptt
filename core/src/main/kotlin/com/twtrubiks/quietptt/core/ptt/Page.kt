@@ -140,9 +140,22 @@ sealed interface Page {
         /** 游標停的那一列；在置底文上、或找不到游標是 null。 */
         val atCursor: ArticleSummary? get() = cursor?.let { at -> articles.firstOrNull { it.index == at } }
 
-        /** 列表的尾巴（最新的文章）就在這頁：看得到置底文，或最下面那列是空的。剛好滿一頁又沒有置底文的看不出來，是 false；還沒畫完也是。 */
+        /**
+         * 最新的文章（一般文章的最後一篇）就在這頁：看得到置底文，或最下面那列是空的。剛好滿一頁又沒有置底文的看不出來，是 false；還沒畫完也是。
+         * 置底文不一定全部都在這頁，要看 [showsAllPinned]。
+         */
         val showsEnd: Boolean
-            get() = drawing != Drawing.PARTIAL && (articles.any { it.index == null } || screen.lines[screen.rows - 2].isBlank())
+            get() = drawing != Drawing.PARTIAL && (articles.any { it.index == null } || bottomIsBlank)
+
+        /**
+         * 列表的最後一筆就在這頁，置底文全部看得到：最下面那列是空的，或游標停在置底文上（App 只用 End 走到置底文，PTT 會排成最後一筆在最下面）。
+         * 游標在一般文章上時只看得到置底文不算數：打序號跳到離最後面十來篇的地方，那頁從它前面 10 篇列起（pttbbs `read_cmd_num`），
+         * 最下面可能只露出前幾篇置底文。
+         */
+        val showsAllPinned: Boolean
+            get() = drawing != Drawing.PARTIAL && (bottomIsBlank || cursor == null && articles.any { it.index == null })
+
+        private val bottomIsBlank: Boolean get() = screen.lines[screen.rows - 2].isBlank()
     }
 
     /**

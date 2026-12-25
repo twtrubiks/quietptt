@@ -93,15 +93,25 @@ private val SUBJECT_MARK = Regex("""^(R:|轉|鎖|ˇ)\s+""")
 
 /**
  * 把另一頁的文章 [more] 併進目前列出來的這些：照序號排、同一個序號用 [more] 的（推文數比較新），
- * 置底文（沒有序號）放最後面——[more] 有置底文就用它的（只有最後一頁有置底文，它就是最新的那一份）。
+ * 置底文（沒有序號）放最後面——[more] 有置底文就用它的（只有最後面有置底文，它就是最新的那一份）。
+ * [allPinned] 是 false（[Page.ArticleList.showsAllPinned]：那頁最下面只露出前幾篇置底文）時，後面沒露出來的留著目前列的。
  */
-fun List<ArticleSummary>.mergedWith(more: List<ArticleSummary>): List<ArticleSummary> {
+fun List<ArticleSummary>.mergedWith(more: List<ArticleSummary>, allPinned: Boolean = true): List<ArticleSummary> {
     val numbered = (filter { it.index != null } + more.filter { it.index != null })
         .associateBy { it.index!! } // 後面的（more）蓋掉前面的
         .toSortedMap()
         .values
-    val pinned = more.filter { it.index == null }.ifEmpty { filter { it.index == null } }
-    return numbered + pinned
+    val known = filter { it.index == null }
+    val shown = more.filter { it.index == null }
+    val hidden = when {
+        shown.isEmpty() -> known
+        allPinned -> emptyList()
+        else -> {
+            val last = known.indices.filter { known[it].isSameArticle(shown.last()) }.minByOrNull { abs(it - shown.lastIndex) } ?: shown.lastIndex
+            known.drop(last + 1)
+        }
+    }
+    return numbered + shown + hidden
 }
 
 /**
@@ -148,12 +158,13 @@ fun List<ArticleSummary>.withStateOf(seen: List<ArticleSummary>): List<ArticleSu
  * 同一個序號變成別篇，就拿兩邊都有的那幾篇對出移了幾號：[more] 的範圍照它的，比它舊的、比它新的照最近那篇移的號數跟著改。
  * 只有標題不一樣、那兩篇又都沒有出現在別的序號，是改了標題，不是位移。
  *
- * [newest]：[more] 是列表最後面那頁。比它的最後一篇還後面的序號 PTT 上已經沒有了，拿掉。
+ * [newest]：[more] 有最新的文章（[Page.ArticleList.showsEnd]）。比它的最後一篇還後面的序號 PTT 上已經沒有了，拿掉。
+ * [allPinned]：[more] 的置底文是全部的（見 [mergedWith]）。
  */
-fun List<ArticleSummary>.updatedWith(more: List<ArticleSummary>, newest: Boolean = false): List<ArticleSummary>? {
+fun List<ArticleSummary>.updatedWith(more: List<ArticleSummary>, newest: Boolean = false, allPinned: Boolean = true): List<ArticleSummary>? {
     val mine = filter { it.index != null }.associateBy { it.index!! }
     val theirs = more.filter { it.index != null }.associateBy { it.index!! }
-    if (mine.isEmpty() || theirs.isEmpty()) return mergedWith(more)
+    if (mine.isEmpty() || theirs.isEmpty()) return mergedWith(more, allPinned)
     if (!connectsWith(more)) return null
 
     // 他們那篇在我這邊是幾號（有好幾篇一樣的取最近的）
@@ -180,7 +191,7 @@ fun List<ArticleSummary>.updatedWith(more: List<ArticleSummary>, newest: Boolean
     } else {
         this
     }
-    return rows.filter { !newest || it.index == null || it.index <= last }.mergedWith(more)
+    return rows.filter { !newest || it.index == null || it.index <= last }.mergedWith(more, allPinned)
 }
 
 /** 要打開文章列表上的哪一篇：一般文章看序號；置底文沒有序號，看它是倒數第幾個。 */
