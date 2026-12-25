@@ -47,6 +47,7 @@ import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.author
 import com.twtrubiks.quietptt.core.ptt.editableBody
 import com.twtrubiks.quietptt.core.ptt.items
+import com.twtrubiks.quietptt.core.ptt.lineAfterBody
 import com.twtrubiks.quietptt.core.ptt.pushAnchors
 
 /**
@@ -112,7 +113,7 @@ fun EditArticleScreen(
         val inserts = replies.filterValues { it.isNotBlank() }.mapNotNull { (n, text) ->
             anchors.getOrNull(n)?.let { PushReply(it.fromEnd, it.line, text.trimEnd()) }
         }
-        saving.launch(container) { session.editArticle(board, index, old, new, inserts, search, original) }
+        saving.launch(container) { session.editArticle(board, index, old, article?.lineAfterBody(), new, inserts, search, original) }
     }
     LaunchedEffect(saving.done) { if (saving.done) onDone() }
     BackHandler(enabled = saving.active) {}
@@ -147,6 +148,8 @@ fun EditArticleScreen(
                                     TextButton(onClick = ::save) { Text("重試") }
                                     TextButton(onClick = onTerminal) { Text("切到終端畫面") }
                                 }
+                                // 停在編輯器就存不了第二次：讓使用者離開它。離開之後這頁打的字還在，要再存自己按
+                                StuckActions(onRetry = saving::reset, saving = true)
                                 Spacer(Modifier.height(8.dp))
                             }
                             Text(

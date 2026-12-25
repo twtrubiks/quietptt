@@ -16,6 +16,7 @@ import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.editableBody
 import com.twtrubiks.quietptt.core.ptt.header
 import com.twtrubiks.quietptt.core.ptt.items
+import com.twtrubiks.quietptt.core.ptt.lineAfterBody
 import com.twtrubiks.quietptt.core.record.Redactor
 import com.twtrubiks.quietptt.core.transport.WebSocketTransport
 import kotlinx.coroutines.CoroutineScope
@@ -235,7 +236,7 @@ suspend fun writeEndToEnd() {
         val replyText = "回應推文 $stamp"
         val replies = before.pushAnchors().take(1).map { PushReply(it.fromEnd, it.line, replyText) }
         check(replies.isNotEmpty()) { "編輯前沒讀到推文，沒辦法測在推文下面回應" }
-        step("編輯內文、在推文下面回應") { session.editArticle(board, row.index!!, before.editableBody(), newBody, replies) }
+        step("編輯內文、在推文下面回應") { session.editArticle(board, row.index!!, before.editableBody(), before.lineAfterBody(), newBody, replies) }
         step("讀回來對本文") { readAll(ref) }?.let { after ->
             val body2 = after.editableBody()
             say("  本文：$body2")

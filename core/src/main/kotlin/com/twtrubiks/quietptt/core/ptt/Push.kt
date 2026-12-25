@@ -141,19 +141,68 @@ fun ArticleText.rows(): List<ArticleRow> = headerRows().let { skip ->
 
 /**
  * 可以編輯的本文（App 的「編輯文章」、[Session.editArticle]）：標頭三列與分隔線之後、簽名檔之前的那些列。
- * 簽名檔從「※ 發信站」前面那列「--」算起（pttbbs `write_file` 存檔時加的）；沒有「--」就從「※ 發信站」算起；都沒有就整篇到底。
- * 推文在簽名檔後面，不會算進來。整篇要讀完（[ArticleText.complete]）才準。
+ * 簽名檔從「※ 發信站」前面那列「--」算起（pttbbs `write_file` 存檔時加的）；沒有「--」就從「※ 發信站」算起；
+ * 連「※ 發信站」都沒有（作者自己刪掉了）就到第一則推文之前，也沒有推文就整篇到底。
+ * 推文不會算進來。整篇要讀完（[ArticleText.complete]）才準。
  */
-fun ArticleText.editableBody(): List<String> {
-    val body = lines.drop(headerRows())
-    val site = body.indexOfFirst { it.trimStart().startsWith("※ 發信站") }
-    val end = when {
-        site < 0 -> body.size
-        site > 0 && body[site - 1].trimEnd() == "--" -> site - 1
-        else -> site
-    }
-    return body.subList(0, end).map { it.trimEnd() }
+fun ArticleText.editableBody(): List<String> = lines.subList(headerRows(), bodyEnd()).map { it.trimEnd() }
+
+/** 本文（[editableBody]）後面緊接著的那一列：「--」「※ 發信站…」或第一則推文；本文就是整篇的結尾是 null。編輯時拿來確認刪到哪了。 */
+fun ArticleText.lineAfterBody(): String? = lines.getOrNull(bodyEnd())
+
+/** 本文後面那一列是 [ArticleText.lines] 的第幾個（0 起）；本文到底了就是總列數。 */
+private fun ArticleText.bodyEnd(): Int {
+    val from = headerRows()
+    val site = (from until lines.size).firstOrNull { lines[it].trimStart().startsWith("※ 發信站") }
+        ?: return (from until lines.size).firstOrNull { parsePush(lines[it]) != null } ?: lines.size
+    return if (site > from && lines[site - 1].trimEnd() == "--") site - 1 else site
 }
+
+/** 編輯器畫面上的一列 [row] 是不是 [lineAfterBody] 的那列 [line]：都是「--」、都是「※ 發信站」開頭，或同一則推文（[editorRowShows]）。 */
+internal fun editorRowIsAfterBody(row: String, line: String): Boolean {
+    val shown = row.replace(EDITOR_COLOR, "").trim()
+    return when {
+        line.trim() == "--" -> shown == "--"
+        line.trimStart().startsWith("※ 發信站") -> shown.startsWith("※ 發信站")
+        else -> editorRowShows(row, line)
+    }
+}
+
+/**
+ * 檔案裡的一行 [line] 讀進編輯器變成幾行。編輯器一行放不下 [EDITOR_WRAP] 個 byte（中文算 2，pttbbs `edit.c` 的 `WRAPMARGIN`），
+ * 讀檔是一個字一個字插入（`load_file`→`insert_string`），滿了就切：
+ * - 全形字（`insert_dchar`）：放進去會滿就先切，再放到下一行
+ * - 其他的字（`raw_insert_char`）：放進去滿了才切，沒地方切就把這個字放到下一行
+ * 切在行裡最後一個空白的後面（行尾的空白不算）；沒有空白、或全形字切完下一行還是放不下，就切在這個字前面。
+ */
+internal fun editorRows(line: String): Int {
+    val bytes = Big5Uao.encode(line)
+    if (bytes.size < EDITOR_WRAP) return 1
+    val space = ' '.code.toByte()
+    var rows = 1
+    var from = 0 // 現在這一行從哪個 byte 開始
+    var at = 0
+    // [from, end) 裡最後一個空白的後面；沒有就 null
+    fun afterLastSpace(end: Int): Int? {
+        var i = end - 1
+        while (i > from && bytes[i] == space) i--
+        while (i > from && bytes[i] != space) i--
+        return if (i > from) i + 1 else null
+    }
+    while (at < bytes.size) {
+        val width = if (bytes[at] < 0 && at + 1 < bytes.size) 2 else 1
+        if (at + width - from >= EDITOR_WRAP) {
+            val wrap = afterLastSpace(if (width == 2) at else at + 1)
+            from = if (wrap == null || width == 2 && at - wrap + 1 + width >= EDITOR_WRAP) at else wrap
+            rows++
+        }
+        at += width
+    }
+    return rows
+}
+
+/** 編輯器的一行到這麼多 byte 就切開（pttbbs `WRAPMARGIN`）。 */
+private const val EDITOR_WRAP = 511
 
 /**
  * 一則推文在檔案裡的位置（App 的「編輯文章」在推文下面插回應、[Session.editArticle] 的 [PushReply]）：

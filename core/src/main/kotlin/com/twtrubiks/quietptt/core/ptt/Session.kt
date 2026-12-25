@@ -1652,11 +1652,13 @@ class Session(
     /**
      * 改自己文章的內文（pttbbs `edit_post`→`vedit2`）。
      * [oldBody] 是文章現在的本文（[ArticleText.editableBody]：標頭與分隔線之後、「--」簽名檔之前那些列，App 整篇讀完才有），
-     * [newBody] 是改好的。做法：列表上游標移到那篇按 `E` 進編輯器（檔案是標頭三列、空一列、本文、「--」、「※ 發信站」…），
-     * 在前 23 列裡找到 [oldBody] 第一列是檔案的第幾行（找不到就當第 5 行），游標往下移到那裡，Ctrl-Y 一行一行刪掉舊本文，
-     * 確認游標那一列已經是「--」（或「※ 發信站」）才打新本文（每列 Enter），然後 Ctrl-X、s 存檔。
-     * 哪一步對不上就 Ctrl-X、a 放棄（PTT 不會動到原文），把原因丟出來。
-     * 原文裡的顏色會不見（App 看到的是純文字）；一列超過編輯器的寬度會被折成兩列。本文沒改（[newBody] 跟 [oldBody] 一樣）就不碰它，顏色留著。
+     * [afterBody] 是本文後面緊接著的那列（[ArticleText.lineAfterBody]；null 是本文後面沒有東西了），[newBody] 是改好的。
+     * 做法：列表上游標移到那篇按 `E` 進編輯器（檔案是標頭三列、空一列、本文、「--」、「※ 發信站」…），
+     * 在前 23 列裡找到 [oldBody] 第一列是檔案的第幾行（找不到就當第 5 行），游標往下移到那裡，Ctrl-Y 一行一行刪掉舊本文
+     * （太長的一行在編輯器裡是好幾行，[editorRows]），確認游標那一列已經是 [afterBody] 才打新本文（每列 Enter），然後 Ctrl-X、s 存檔。
+     * 按 Ctrl-X 存檔之前哪一步對不上，就 Ctrl-X、a 放棄（PTT 不會動到原文），把原因丟出來：終端回到列表，可以再試一次。
+     * 原文裡的顏色會不見（App 看到的是純文字）；太長的一行存檔後會被編輯器切成幾行。
+     * 本文沒改（[newBody] 跟 [oldBody] 一樣）就不碰它，顏色留著。
      *
      * [replies] 是要插在推文下面的回應（[insertReplies]）：本文弄完之後才插，只插入、不刪任何一列。
      * [search] 有給的話 [index] 是那次搜尋結果裡的第幾筆（[cursorInBoard]）。
@@ -1665,6 +1667,7 @@ class Session(
         board: String,
         index: Int,
         oldBody: List<String>,
+        afterBody: String?,
         newBody: String,
         replies: List<PushReply> = emptyList(),
         search: ArticleSearch? = null,
@@ -1674,9 +1677,15 @@ class Session(
         var editor = pressOrNothing("E", list) { it is Page.Editor || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：只能編輯自己的文章", list.screen)
         if (editor is Page.PressAnyKey) failWith(editor, "PTT 不讓編輯")
-        editor = editorReady(editor as Page.Editor)
-        if (newBody.lines() != oldBody) editor = replaceBody(editor, oldBody, newBody)
-        if (replies.isNotEmpty()) editor = insertReplies(editor, replies)
+        try {
+            editor = editorReady(editor as Page.Editor)
+            if (newBody.lines() != oldBody) editor = replaceBody(editor, oldBody, afterBody, newBody)
+            if (replies.isNotEmpty()) editor = insertReplies(editor, replies)
+        } catch (e: UnexpectedScreenException) {
+            // 還在編輯器裡：放棄，不存（放棄不了就留在編輯器，App 會給「放棄編輯」）
+            runCatching { (awaitQuiet() as? Page.Editor)?.let { abortEditor(it) } }.onFailure { if (it is CancellationException) throw it }
+            throw e
+        }
         var page: Page = press(Keys.ctrl('X'), editor) { it is Page.SavePrompt }
         page = press("s" + Keys.ENTER, page) { it !is Page.SavePrompt }
         val messages = ArrayList<String>()
@@ -1687,8 +1696,8 @@ class Session(
         page
     }
 
-    /** 編輯器裡（游標在第 1 行）把本文 [oldBody] 換成 [newBody]；做完游標停在本文後面那列（「--」）。對不上就放棄、丟例外。 */
-    private suspend fun replaceBody(from: Page.Editor, oldBody: List<String>, newBody: String): Page.Editor {
+    /** 編輯器裡（游標在第 1 行）把本文 [oldBody] 換成 [newBody]；做完游標停在本文後面那列（[afterBody]）。對不上就丟例外（由 [editArticle] 放棄）。 */
+    private suspend fun replaceBody(from: Page.Editor, oldBody: List<String>, afterBody: String?, newBody: String): Page.Editor {
         var editor = from
         val rows = editor.screen.lines.dropLast(1).map { it.trimEnd() }
         val first = oldBody.firstOrNull()?.trimEnd()
@@ -1698,17 +1707,26 @@ class Session(
         if (bodyRow > 0) {
             editor = press(Keys.DOWN.repeat(bodyRow), editor) { it is Page.Editor && it.line == bodyRow + 1 } as Page.Editor
         }
-        if (oldBody.isNotEmpty()) {
-            editor = press(Keys.ctrl('Y').repeat(oldBody.size), editor) {
-                it is Page.Editor && it.line == bodyRow + 1 && it.screen.lines[bodyRow].trimEnd() != rows[bodyRow]
-            } as Page.Editor
+        // 刪完游標那一列該是本文後面的那列；後面沒有東西的話，游標以下全空
+        fun bodyIsGone(page: Page): Boolean = page is Page.Editor && page.line == bodyRow + 1 && page.screen.lines.drop(bodyRow).dropLast(1).let { left ->
+            if (afterBody != null) editorRowIsAfterBody(left.first(), afterBody) else left.all(::isEmptyEditorRow)
         }
-        // 刪完游標那一列該是本文後面的那列（「--」或「※ 發信站」；沒有簽名檔的話後面全空）：不是的話放棄，不存
-        val footer = editor.screen.lines[bodyRow].trimEnd()
-        val nothingLeft = editor.screen.lines.drop(bodyRow).dropLast(1).all { it.isBlank() }
-        if (!footer.startsWith("--") && !footer.startsWith("※") && !nothingLeft) {
-            abortEditor(editor)
-            throw UnexpectedScreenException("編輯器裡的內容跟 App 看到的對不上，沒有存檔（游標停在「${footer.take(20)}」）", editor.screen)
+        if (oldBody.isNotEmpty()) {
+            send(Keys.ctrl('Y').repeat(oldBody.sumOf(::editorRows)))
+            var page = awaitQuiet(quietMs = BODY_QUIET_MS, after = editor.screen)
+            // 安靜了還不是：可能是網路頓了一下，再等一會兒
+            if (!bodyIsGone(page)) {
+                page = try {
+                    awaitPage(SHORT_TIMEOUT_MS, quietMs = BODY_QUIET_MS, predicate = ::bodyIsGone)
+                } catch (_: UnexpectedScreenException) {
+                    awaitQuiet()
+                }
+            }
+            editor = page as? Page.Editor ?: throw UnexpectedScreenException("刪舊內文的時候離開了編輯器", page.screen)
+        }
+        if (!bodyIsGone(editor)) {
+            val row = editor.screen.lines[editor.screen.cursorRow.coerceIn(0, editor.screen.lines.size - 2)].trim()
+            throw UnexpectedScreenException("編輯器裡的內容跟 App 看到的對不上，沒有存檔（游標停在「${row.take(20)}」）", editor.screen)
         }
         val body = cleanBody(newBody)
         if (body.isNotEmpty()) editor = typeBody(editor, body + Keys.ENTER)
@@ -1724,51 +1742,45 @@ class Session(
      *    （[editorRowShows]），挑離游標最近的。找不到就放棄
      * 4. 游標移到它的下一行行首（看狀態列的「行:欄」確認），打回應、每列 Enter：回應插在推文與下一列之間。
      *    推文是檔案最後一行（下面沒有行）就到行尾（Ctrl-E）先 Enter 再打
-     * 哪一步對不上就 Ctrl-X、a 放棄（PTT 不動原文），把原因丟出來。
+     * 哪一步對不上就丟例外（由 [editArticle] 放棄）。
      */
     private suspend fun insertReplies(from: Page.Editor, replies: List<PushReply>): Page.Editor {
         var editor = from
-        try {
-            editor = press(Keys.ctrl('T'), editor) { it is Page.Editor && it.line > from.line } as Page.Editor
-            val total = editor.line
-            for (reply in replies.sortedBy { it.fromEnd }) {
-                val text = cleanBody(reply.text)
-                if (text.isBlank()) continue
-                val guess = (total - reply.fromEnd).coerceIn(1, total)
-                val prompt = press(Keys.ESC + "L", editor) { page -> page.screen.lines.any { it.contains(GOTO_LINE_PROMPT) } }
-                editor = press("$guess" + Keys.ENTER, prompt) { page ->
-                    page is Page.Editor && page.line == guess && page.screen.lines.none { it.contains(GOTO_LINE_PROMPT) }
-                } as Page.Editor
-                val cursor = editor.screen.cursorRow
-                val row = editor.screen.lines.indices.toList().dropLast(1)
-                    .filter { editorRowShows(editor.screen.lines[it], reply.push) }
-                    .minByOrNull { abs(it - cursor) }
-                    ?: throw UnexpectedScreenException("在編輯器裡找不到「${reply.push.trim().take(20)}」這則推文，沒有存檔", editor.screen)
-                val pushLine = guess + row - cursor
-                if (pushLine >= total) {
-                    // 下面沒有行了：到那一行的行尾，先換行再打
-                    val at = editor
-                    if (pushLine != at.line) {
-                        val move = if (pushLine > at.line) Keys.DOWN.repeat(pushLine - at.line) else Keys.UP.repeat(at.line - pushLine)
-                        editor = press(move, at) { it is Page.Editor && it.line == pushLine } as Page.Editor
-                    }
-                    editor = typeBody(editor, Keys.ctrl('E') + Keys.ENTER + text)
-                } else {
-                    val at = editor
-                    val target = pushLine + 1
-                    if (target != at.line) {
-                        val move = if (target > at.line) Keys.DOWN.repeat(target - at.line) else Keys.UP.repeat(at.line - target)
-                        editor = press(move, at) { it is Page.Editor && it.line == target && it.column == 1 } as Page.Editor
-                    }
-                    editor = typeBody(editor, text + Keys.ENTER)
+        editor = press(Keys.ctrl('T'), editor) { it is Page.Editor && it.line > from.line } as Page.Editor
+        val total = editor.line
+        for (reply in replies.sortedBy { it.fromEnd }) {
+            val text = cleanBody(reply.text)
+            if (text.isBlank()) continue
+            val guess = (total - reply.fromEnd).coerceIn(1, total)
+            val prompt = press(Keys.ESC + "L", editor) { page -> page.screen.lines.any { it.contains(GOTO_LINE_PROMPT) } }
+            editor = press("$guess" + Keys.ENTER, prompt) { page ->
+                page is Page.Editor && page.line == guess && page.screen.lines.none { it.contains(GOTO_LINE_PROMPT) }
+            } as Page.Editor
+            val cursor = editor.screen.cursorRow
+            val row = editor.screen.lines.indices.toList().dropLast(1)
+                .filter { editorRowShows(editor.screen.lines[it], reply.push) }
+                .minByOrNull { abs(it - cursor) }
+                ?: throw UnexpectedScreenException("在編輯器裡找不到「${reply.push.trim().take(20)}」這則推文，沒有存檔", editor.screen)
+            val pushLine = guess + row - cursor
+            if (pushLine >= total) {
+                // 下面沒有行了：到那一行的行尾，先換行再打
+                val at = editor
+                if (pushLine != at.line) {
+                    val move = if (pushLine > at.line) Keys.DOWN.repeat(pushLine - at.line) else Keys.UP.repeat(at.line - pushLine)
+                    editor = press(move, at) { it is Page.Editor && it.line == pushLine } as Page.Editor
                 }
+                editor = typeBody(editor, Keys.ctrl('E') + Keys.ENTER + text)
+            } else {
+                val at = editor
+                val target = pushLine + 1
+                if (target != at.line) {
+                    val move = if (target > at.line) Keys.DOWN.repeat(target - at.line) else Keys.UP.repeat(at.line - target)
+                    editor = press(move, at) { it is Page.Editor && it.line == target && it.column == 1 } as Page.Editor
+                }
+                editor = typeBody(editor, text + Keys.ENTER)
             }
-            return editor
-        } catch (e: UnexpectedScreenException) {
-            // 還在編輯器裡：放棄，不存（放棄不了就留給終端畫面）
-            runCatching { (awaitQuiet() as? Page.Editor)?.let { abortEditor(it) } }
-            throw e
         }
+        return editor
     }
 
     /** 編輯器開起來是插入模式、不自動縮排（pttbbs 預設）；不是的話切過去（Ctrl-O 插入／取代、Esc-I 自動縮排），不然打出來的字會歪。 */
@@ -1802,7 +1814,9 @@ class Session(
 
     /** 編輯器裡沒有內容：狀態列以外的每一列不是空白就是只有一個「~」（檔案結尾之後的列）。 */
     private fun editorIsEmpty(editor: Page.Editor): Boolean =
-        editor.screen.lines.dropLast(1).all { it.isBlank() || it.trimEnd() == "~" }
+        editor.screen.lines.dropLast(1).all(::isEmptyEditorRow)
+
+    private fun isEmptyEditorRow(row: String): Boolean = row.isBlank() || row.trimEnd() == "~"
 
     /**
      * 在編輯器裡一次送出 [text]（空的就不送），等編輯器把字畫完：內文長的話回應會分好幾段來，安靜 [BODY_QUIET_MS] 才算畫完。

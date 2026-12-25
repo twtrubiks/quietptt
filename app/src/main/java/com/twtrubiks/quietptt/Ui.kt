@@ -202,9 +202,12 @@ fun WaitingForPage(message: String, onTerminal: () -> Unit, error: String? = nul
  * 走不到頁面時多給的兩條路（終端停在 App 認不出來的畫面——多半是在終端畫面按到的——或等太久）：
  * - 「放棄編輯」：終端停在編輯器（或它的「確定要儲存檔案嗎？」）才有。先問一次（編輯器裡的字會不見），再 [Session.abandonEditor]、重試
  * - 「重新連線」：斷線再登入（[Connection.reconnect]），PTT 回到主選單、這一頁自己再走一次；什麼畫面都救得回來
+ *
+ * [saving]：不是走不到，是這一頁的存檔失敗（「編輯文章」）。終端停在編輯器才給這兩條路（不離開就不能再存），說明也換一句；
+ * 放棄之後叫 [onRetry]，要不要再存由使用者自己按。
  */
 @Composable
-private fun StuckActions(onRetry: () -> Unit) {
+fun StuckActions(onRetry: () -> Unit, saving: Boolean = false) {
     val context = LocalContext.current
     val connection = context.container.connection
     val state by connection.state.collectAsState()
@@ -219,6 +222,7 @@ private fun StuckActions(onRetry: () -> Unit) {
     var confirming by remember { mutableStateOf(false) }
     val abandoning = remember(session) { Action() }
     LaunchedEffect(abandoning.error) { abandoning.error?.let { context.toast("放棄編輯失敗：$it") } }
+    if (saving && !inEditor) return
     Row {
         if (inEditor) {
             TextButton(onClick = { confirming = true }, enabled = !abandoning.active, modifier = Modifier.testTag("abandon_editor_button")) {
@@ -228,11 +232,14 @@ private fun StuckActions(onRetry: () -> Unit) {
         TextButton(onClick = connection::reconnect, modifier = Modifier.testTag("reconnect_button")) { Text("重新連線") }
     }
     Text(
-        if (inEditor) "PTT 停在編輯器裡。「放棄編輯」不存檔離開；「重新連線」會斷線再登入，回到這一頁。兩個都會讓編輯器裡的字不見。"
-        else "走不到這一頁。「重新連線」會斷線再登入，回到這一頁。",
+        when {
+            saving -> "PTT 還停在編輯器裡，離開了才能再存一次。「放棄編輯」不存檔離開；「重新連線」會斷線再登入，回到這一頁。這一頁打的字都會留著。"
+            inEditor -> "PTT 停在編輯器裡。「放棄編輯」不存檔離開；「重新連線」會斷線再登入，回到這一頁。兩個都會讓編輯器裡的字不見。"
+            else -> "走不到這一頁。「重新連線」會斷線再登入，回到這一頁。"
+        },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
+        textAlign = if (saving) TextAlign.Start else TextAlign.Center,
     )
     if (confirming) {
         AlertDialog(

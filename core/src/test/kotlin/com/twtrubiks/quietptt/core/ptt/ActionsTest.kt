@@ -95,9 +95,40 @@ class ActionsTest {
             complete = true,
         )
         assertEquals(listOf("第一行", "", "第三行 --"), text.editableBody())
+        assertEquals("--", text.lineAfterBody())
         // 沒有「--」就到「※ 發信站」為止；什麼都沒有就整篇
-        assertEquals(listOf("第一行"), ArticleText(text.lines.take(4) + "第一行" + text.lines[8], 6, true).editableBody())
-        assertEquals(listOf("第一行"), ArticleText(text.lines.take(4) + "第一行", 5, true).editableBody())
+        val noDashes = ArticleText(text.lines.take(4) + "第一行" + text.lines[8], 6, true)
+        assertEquals(listOf("第一行"), noDashes.editableBody())
+        assertEquals(text.lines[8], noDashes.lineAfterBody())
+        val bare = ArticleText(text.lines.take(4) + "第一行", 5, true)
+        assertEquals(listOf("第一行"), bare.editableBody())
+        assertEquals(null, bare.lineAfterBody())
+        // 簽名檔整段被作者刪掉、後面有推文：推文不是本文
+        val pushed = ArticleText(text.lines.take(4) + "第一行" + "推 a 不是推文" + viewPush(1) + viewPush(2), 8, true)
+        assertEquals(listOf("第一行", "推 a 不是推文"), pushed.editableBody())
+        assertEquals(viewPush(1), pushed.lineAfterBody())
+    }
+
+    @Test
+    fun longLinesTakeSeveralRowsInTheEditor() {
+        // 一行滿 511 個 byte 就切（中文算 2）
+        assertEquals(1, editorRows(""))
+        assertEquals(1, editorRows("a".repeat(510)))
+        assertEquals(2, editorRows("a".repeat(511)))
+        assertEquals(2, editorRows("a".repeat(1020)))
+        assertEquals(3, editorRows("a".repeat(1021)))
+        assertEquals(1, editorRows("中".repeat(255)))
+        assertEquals(2, editorRows("中".repeat(256)))
+        assertEquals(2, editorRows("中".repeat(255) + "a"))
+        assertEquals(2, editorRows("中".repeat(510)))
+        assertEquals(3, editorRows("中".repeat(511)))
+        // 有空白就切在最後一個空白後面，後半那個長的詞整個到下一行：一行裝得少，行數變多
+        assertEquals(2, editorRows("a".repeat(300) + " " + "b".repeat(300)))
+        assertEquals(3, editorRows("a".repeat(300) + " " + "b".repeat(300) + " " + "c".repeat(300)))
+        assertEquals(2, editorRows("中".repeat(150) + " " + "文".repeat(150)))
+        assertEquals(3, editorRows("中".repeat(150) + " " + "文".repeat(150) + " " + "字".repeat(150)))
+        // 空白在很前面：全形字切過去下一行還是放不下，就不照空白切
+        assertEquals(2, editorRows("- " + "中".repeat(400)))
     }
 
     // ---- 我的最愛 ----
@@ -578,7 +609,7 @@ class ActionsTest {
         val ptt = bbs(LIST)
         val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
-            session.editArticle("MobileComm", 153909, oldBody = OLD_BODY, newBody = "新的第一行\n新的第二行")
+            session.editArticle("MobileComm", 153909, oldBody = OLD_BODY, afterBody = "--", newBody = "新的第一行\n新的第二行")
         }
         assertEquals(
             listOf(
@@ -601,7 +632,7 @@ class ActionsTest {
         try {
             withTimeout(TEST_TIMEOUT_MS) {
                 // 以為本文只有一列：刪一列之後游標停的不是「--」，要放棄
-                session.editArticle("MobileComm", 153909, oldBody = OLD_BODY.take(1), newBody = "x")
+                session.editArticle("MobileComm", 153909, oldBody = OLD_BODY.take(1), afterBody = "--", newBody = "x")
             }
             fail("對不上不該存檔")
         } catch (e: UnexpectedScreenException) {
@@ -612,12 +643,81 @@ class ActionsTest {
     }
 
     @Test
+    fun editArticleDoesNotSaveWhenOneRowTooManyIsGone() = runBlocking {
+        // 本文後面該是「--」，多刪了一列停在「※ 發信站」：簽名檔的「--」已經不見了，不能存
+        val session = connections.connect(bbs(LIST))
+        try {
+            withTimeout(TEST_TIMEOUT_MS) {
+                session.editArticle("MobileComm", 153909, oldBody = OLD_BODY + "多一行", afterBody = "--", newBody = "x")
+            }
+            fail("對不上不該存檔")
+        } catch (e: UnexpectedScreenException) {
+            assertTrue(e.message!!, e.message!!.contains("※ 發信站"))
+        }
+        assertTrue(session.page is Page.ArticleList)
+    }
+
+    @Test
+    fun editArticleDeletesEveryRowOfALongLine() = runBlocking {
+        // 檔案裡一行 300 個中文字，編輯器裡是兩行：要多刪一行。第一行就是長行（畫面上只看得到前 79 欄）也找得到本文從哪開始
+        val long = "中文".repeat(150)
+        val file = EDITOR_FILE.take(4) + long.take(255) + long.drop(255) + "尾" + EDITOR_FILE.drop(4 + OLD_BODY.size)
+        val ptt = bbs(LIST, file = file)
+        val session = connections.connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) {
+            session.editArticle("MobileComm", 153909, oldBody = listOf(long, "尾"), afterBody = "--", newBody = "變短了")
+        }
+        assertEquals(EDITOR_FILE.take(4) + "變短了" + EDITOR_FILE.drop(4 + OLD_BODY.size), editedFile)
+        assertEquals(listOf(Keys.ctrl('Y').repeat(3), "變短了\r", Keys.ctrl('X'), "s\r"), ptt.received.takeLast(4))
+    }
+
+    @Test
+    fun editArticleWithoutASignatureStopsAtTheFirstPush() = runBlocking {
+        val pushes = listOf(editorPush(1), editorPush(2), "")
+        val ptt = bbs(LIST, file = EDITOR_FILE.take(4) + OLD_BODY + pushes)
+        val session = connections.connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) {
+            session.editArticle("MobileComm", 153909, oldBody = OLD_BODY, afterBody = viewPush(1), newBody = "新的")
+        }
+        assertEquals(EDITOR_FILE.take(4) + "新的" + pushes, editedFile)
+        assertEquals("s\r", ptt.received.last())
+    }
+
+    @Test
+    fun editArticleWithNothingAfterTheBody() = runBlocking {
+        // 檔案結尾的換行讓編輯器最後多一行空的，再下面都是「~」
+        val ptt = bbs(LIST, file = EDITOR_FILE.take(4) + OLD_BODY + "")
+        val session = connections.connect(ptt)
+        withTimeout(TEST_TIMEOUT_MS) {
+            session.editArticle("MobileComm", 153909, oldBody = OLD_BODY, afterBody = null, newBody = "新的")
+        }
+        assertEquals(EDITOR_FILE.take(4) + "新的" + "", editedFile)
+        assertEquals("s\r", ptt.received.last())
+    }
+
+    @Test
+    fun editArticleCanBeTriedAgainAfterItGaveUp() = runBlocking {
+        val ptt = bbs(LIST)
+        val session = connections.connect(ptt)
+        runCatching {
+            withTimeout(TEST_TIMEOUT_MS) {
+                session.editArticle("MobileComm", 153909, oldBody = OLD_BODY.take(2), afterBody = "--", newBody = "x")
+            }
+        }.onSuccess { fail("對不上不該存檔") }
+        withTimeout(TEST_TIMEOUT_MS) {
+            session.editArticle("MobileComm", 153909, oldBody = OLD_BODY, afterBody = "--", newBody = "新的")
+        }
+        assertEquals(EDITOR_FILE.take(4) + "新的" + EDITOR_FILE.drop(4 + OLD_BODY.size), editedFile)
+        assertEquals("s\r", ptt.received.last())
+    }
+
+    @Test
     fun editArticleInsertsRepliesUnderTheirPushes() = runBlocking {
         val ptt = bbs(LIST, file = FILE_WITH_PUSHES)
         val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.editArticle(
-                "MobileComm", 153909, oldBody = OLD_BODY, newBody = OLD_BODY.joinToString("\n"),
+                "MobileComm", 153909, oldBody = OLD_BODY, afterBody = "--", newBody = OLD_BODY.joinToString("\n"),
                 replies = listOf(reply(3, "回第三則\n第二列"), reply(PUSHES, "回最後一則"), reply(20, "回第二十則")),
             )
         }
@@ -650,7 +750,7 @@ class ActionsTest {
         val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) {
             session.editArticle(
-                "MobileComm", 153909, oldBody = OLD_BODY, newBody = "新的本文",
+                "MobileComm", 153909, oldBody = OLD_BODY, afterBody = "--", newBody = "新的本文",
                 replies = listOf(reply(20, "回第二十則")),
             )
         }
@@ -667,7 +767,7 @@ class ActionsTest {
         try {
             withTimeout(TEST_TIMEOUT_MS) {
                 session.editArticle(
-                    "MobileComm", 153909, oldBody = OLD_BODY, newBody = OLD_BODY.joinToString("\n"),
+                    "MobileComm", 153909, oldBody = OLD_BODY, afterBody = "--", newBody = OLD_BODY.joinToString("\n"),
                     replies = listOf(PushReply(fromEnd = 5, push = "推 nobody: 沒有這則" + " ".repeat(40) + "11/07 10:01", text = "回")),
                 )
             }
@@ -740,7 +840,7 @@ class ActionsTest {
         fun editorScreen(): String {
             if (cursor - 1 < top) top = cursor - 1
             if (cursor - 1 > top + 22) top = cursor - 23
-            val rows = (top until top + 23).map { editorLines.getOrElse(it) { "" } }.toMutableList()
+            val rows = (top until top + 23).map { editorLines.getOrElse(it) { "~" } }.toMutableList()
             if (asking) rows[22] = "跳至第幾行:"
             cursorRow = cursor - 1 - top
             editedFile = editorLines
