@@ -44,6 +44,27 @@ class WaterBallTest {
     }
 
     @Test
+    fun aBallAboveAnInputRowIsAWaterBallToo() {
+        // 最下面一列開著輸入框時，PTT 畫在倒數第 2 列（pttbbs `outmsg` 的 `b_lines - msg_occupied`）
+        val asking = replaceRow(replaceRow(MAIN_MENU, 22, "推 someone: 推一個"), 23, "推 me: 安安  確定[y/N]:")
+        fun withBallAbove(screen: String): Screen {
+            val terminal = Terminal()
+            terminal.feed(FakePtt.render(screen))
+            terminal.feed(Big5Uao.encode("\u001b[23;1H\u001b[K\u001b[1;33;46m★someone\u001b[37;45m 安安 \u001b[m"))
+            return terminal.snapshot()
+        }
+        assertEquals(WaterBall("someone", "安安"), ScreenParser.waterBall(withBallAbove(asking)))
+        val watch = WaterBallWatch()
+        watch.pass(Screen.of(asking))
+        val (masked, ball) = watch.pass(withBallAbove(asking))
+        assertEquals(WaterBall("someone", "安安"), ball)
+        assertEquals(Screen.of(asking).lines, masked.lines)
+        // 沒有底色的是文章裡的字；最下面一列空白（沒有輸入框）也不是
+        assertNull(ScreenParser.waterBall(Screen.of(replaceRow(asking, 22, "★someone 安安"))))
+        assertNull(ScreenParser.waterBall(withBallAbove(replaceRow(asking, 23, ""))))
+    }
+
+    @Test
     fun aWhiteStarIsABallToAnAngel() {
         assertFalse(ScreenParser.waterBallToAngel(withBall(MAIN_MENU, "someone", "安安")))
         assertFalse(ScreenParser.waterBallToAngel(Screen.of(MAIN_MENU)))
@@ -118,7 +139,7 @@ class WaterBallTest {
 
     @Test
     fun aKeyTakenToDismissTheBallIsSentAgain() = runBlocking {
-        // PTT 畫完水球停下來等一個鍵（pttbbs `chat_on_write_deliver` 的 `vkey()`）：那個鍵收掉水球、什麼都不畫
+        // PTT 畫完水球停下來等一個鍵（pttbbs `chat_on_msg_deliver` 的 `vkey()`）：那個鍵收掉水球、什麼都不畫
         val typed = StringBuffer()
         val ptt = dismissing(typed, eat = 1)
         val session = connections.connect(ptt)
@@ -133,7 +154,7 @@ class WaterBallTest {
 
     @Test
     fun aKeyThePageGotIsNotSentTwice() = runBlocking {
-        // 編輯器裡、聊天、發呆（pttbbs `can_pop_wmsg_ui`）：PTT 不等，鍵照樣給底下那一頁
+        // 編輯器裡、聊天、發呆（pttbbs `can_pop_msg_ui`）：PTT 不等，鍵照樣給底下那一頁
         val typed = StringBuffer()
         val ptt = dismissing(typed, eat = 0)
         val session = connections.connect(ptt)
@@ -312,7 +333,7 @@ class WaterBallTest {
         withTimeout(TEST_TIMEOUT_MS) { session.send("t\r") }
         awaitReceived(ptt, 6)
         assertEquals(listOf("t", "t\r"), ptt.received.drop(4))
-        assertTrue("${session.page}", session.page is Page.TalkMenu)
+        assertTrue(withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.TalkMenu } } is Page.TalkMenu)
     }
 
     @Test
@@ -461,6 +482,15 @@ class WaterBallTest {
         delay(LAG_MS)
     }
 
+    @Test
+    fun aBallRacingAnyKeyNeverThrowsAWrongMessage() {
+        val all = connections.everyFrame({ bbs() }, { it }) { throwWaterBall("friend1", "安安") }
+        for (one in all) {
+            assertEquals("$one", WaterBallResult.SENT, one.result.getOrThrow())
+            assertEquals("$one", listOf("安安\r"), one.ptt.received.filter { it.startsWith("安") })
+        }
+    }
+
     /** 主選單收到 [ball] 之後等 [Session.waterBalls] 發出來（發出來時 [Session] 已經記下「剛收到水球」）。 */
     private suspend fun receiveBall(session: Session, ptt: FakePtt, ball: ByteArray) {
         val incoming = connections.scope.async(start = CoroutineStart.UNDISPATCHED) { session.waterBalls.first() }
@@ -469,7 +499,7 @@ class WaterBallTest {
     }
 
     /**
-     * 主選單上收水球的 PTT：接下來的 [eat] 個鍵拿去收掉水球、不畫任何東西（pttbbs `chat_on_write_deliver`）；
+     * 主選單上收水球的 PTT：接下來的 [eat] 個鍵拿去收掉水球、不畫任何東西（pttbbs `chat_on_msg_deliver`）；
      * 每收掉一顆就畫 [later] 的下一顆（同時來好幾顆時一次秀一顆）。其他的鍵記到 [typed]、換成休閒聊天區（有回東西）。
      */
     private fun dismissing(typed: StringBuffer, eat: Int, later: List<ByteArray> = emptyList()): FakePtt {
@@ -503,7 +533,7 @@ class WaterBallTest {
         var at = "main"
         var cursor = FIRST_ROW
         var target = ""
-        // 還在等一個鍵收掉水球：那個鍵只收掉水球，什麼都不畫（pttbbs `chat_on_write_deliver` 的 `vkey()`）
+        // 還在等一個鍵收掉水球：那個鍵只收掉水球，什麼都不畫（pttbbs `chat_on_msg_deliver` 的 `vkey()`）
         var eating = 0
         fun list() = listWithCursor(cursor, others)
         return FakePtt(MAIN_MENU) { input ->
@@ -531,7 +561,8 @@ class WaterBallTest {
                     "prompt" to replaceRow(list(), 0, "丟$target:")
                 }
                 at == "prompt" && input == "安安\r" -> "confirm" to replaceRow(list(), 0, "丟$target: 安安 [Y/n]: ")
-                at == "confirm" && input == "y\r" -> when {
+                // 「[Y/n]」直接按 Enter 也是要丟
+                at == "confirm" && (input == "y\r" || input == "\r") -> when {
                     result == null -> "list" to list()
                     result.contains("按任意鍵繼續") -> "anykey" to replaceRow(list(), 23, result)
                     else -> "list" to replaceRow(list(), 23, result)

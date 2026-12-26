@@ -167,6 +167,18 @@ class MailWriteTest {
         assertEquals(listOf("2\r", "y", "n\r", "\r"), ptt.received)
     }
 
+    @Test
+    fun aBallRacingAnyKeyNeverMailsAWrongTitle() {
+        val sent = connections.everyFrame({ bbs(MAIN_MENU) }, { it }) { sendMail(NewMail(to = "someone", title = "你好", body = "安安")) }
+        val replied = connections.everyFrame({ bbs(MAIL_LIST) }, { it }) { replyMail(2, SOMEONE, MailReply(body = "謝謝", title = "改個標題")) }
+        for (one in sent + replied) {
+            assertTrue("$one", one.result.isSuccess)
+            assertEquals("$one", 1, one.ptt.received.count { it == "s\r" })
+        }
+        for (one in sent) assertEquals("$one", listOf("你好\r"), one.ptt.received.filter { it.endsWith("好\r") })
+        for (one in replied) assertEquals("$one", listOf(Keys.ctrl('Y') + "改個標題\r"), one.ptt.received.filter { it.endsWith("標題\r") })
+    }
+
     private fun <T> run(ptt: FakePtt, block: suspend Session.() -> T): T = runBlocking { withTimeout(TEST_TIMEOUT_MS) { connections.connect(ptt).block() } }
 
     private fun failure(ptt: FakePtt, block: suspend Session.() -> Unit): Exception {

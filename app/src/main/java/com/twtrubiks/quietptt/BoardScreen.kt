@@ -319,15 +319,14 @@ fun BoardScreen(
     // 長按一列的動作：都在 App 的 scope 裡跑（離開這一頁也要把 PTT 的提示答完、退回列表）。都帶著那一列：序號位移了 Session 會找到原本那篇，找不到就不做
     val clipboard = LocalClipboard.current
     val copying = remember(session, board) { Action() }
-    val editing = remember(session, board) { Action() }
-    val deleting = remember(session, board) { Action() }
+    // 途中頁面重建（轉螢幕）也是同一份：還在改、還在刪就不能再按
+    val editing = rememberPending("title") { Action() }
+    val deleting = rememberPending("delete") { Action() }
     var titleFor by remember { mutableStateOf<ArticleSummary?>(null) } // 正在改標題的那篇（對話框開著）
     var deleteFor by remember { mutableStateOf<ArticleSummary?>(null) } // 正在問要不要刪的那篇
     var authorFor by remember { mutableStateOf<String?>(null) } // 正在查的作者（[UserInfoDialog] 開著）
     var infoFor by remember { mutableStateOf<BoardRow.Article?>(null) } // 正在看文章資訊的那篇（[ArticleInfoDialog] 開著）
     LaunchedEffect(copying.error) { copying.error?.let { context.toast("複製全文失敗：$it") } }
-    LaunchedEffect(editing.error) { editing.error?.let { context.toast("修改標題失敗：$it") } }
-    LaunchedEffect(deleting.error) { deleting.error?.let { context.toast("刪除失敗：$it") } }
 
     /**
      * 「複製全文」：打開那篇、一頁一頁翻到底接成整篇（跟文章頁一樣的字），退回列表，放進剪貼簿。
@@ -343,14 +342,14 @@ fun BoardScreen(
         }
     }
 
-    fun changeTitle(article: ArticleSummary, newTitle: String) = editing.launch(context.container) {
+    fun changeTitle(article: ArticleSummary, newTitle: String) = editing.launch(context.container, "修改標題") {
         session.editTitle(board, article.index!!, newTitle, search, article)
         context.toast("標題改好了")
         // 搜尋結果裡改的：PTT 要退出搜尋才給改，終端已經不在結果裡，重搜一次
         if (search != null) refresh()
     }
 
-    fun delete(article: ArticleSummary) = deleting.launch(context.container) {
+    fun delete(article: ArticleSummary) = deleting.launch(context.container, "刪除") {
         session.deleteArticle(board, article.index!!, search, article)
         context.toast("文章刪掉了")
         if (search != null) refresh()

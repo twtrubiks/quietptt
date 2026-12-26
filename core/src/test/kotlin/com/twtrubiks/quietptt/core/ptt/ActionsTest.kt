@@ -152,6 +152,15 @@ class ActionsTest {
     }
 
     @Test
+    fun aBallRacingAnyKeyNeverChangesAnotherFavorite() {
+        val board = Board(2, "MobileComm", "資訊", "")
+        val removed = connections.everyFrame({ bbs(FAVORITES) }, { it }) { removeFavorite(board).map { it.name } }
+        val moved = connections.everyFrame({ bbs(FAVORITES) }, { it }) { moveFavorite(board, 1).map { it.name } }
+        val added = connections.everyFrame({ bbs(FAVORITES) }, { it }) { addFavorite("Test") }
+        for (all in listOf(removed, moved, added)) for (one in all) assertEquals("$one", all.first().result, one.result)
+    }
+
+    @Test
     fun markFavoriteReadMovesTheCursorAndPressesLowercaseV() = runBlocking {
         val ptt = bbs(FAVORITES)
         val session = connections.connect(ptt)

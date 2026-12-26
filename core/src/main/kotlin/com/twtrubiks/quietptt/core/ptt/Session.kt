@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -80,6 +81,13 @@ class MailUnconfirmedException(cause: Throwable) :
     Exception("信可能已經寄出去了，不要直接再寄一次（${cause.message ?: cause::class.simpleName}）", cause)
 
 /**
+ * 推文、刪文、改標題的最後確認（「確定[y/N]」這種）按了 Enter 之後才出錯（連線斷了、等不到結果）：**可能已經做成了**，不能說成失敗。
+ * App 在前面接上做的是什麼事（「推文不確定有沒有成功…」）。
+ */
+class UnconfirmedException(cause: Throwable) :
+    Exception("不確定有沒有成功（${cause.message ?: cause::class.simpleName}），請重新整理看看", cause)
+
+/**
  * 一條連線上的操作流程：送按鍵、等預期的畫面出現。
  *
  * 一個 [Session] 對應一條 [Transport]，連線關了就丟掉、重開一個。
@@ -124,9 +132,21 @@ class Session(
     /** 登入用的代號（[login] 記下來）：在使用者名單上找自己那一列用（[pager]）。 */
     @Volatile private var account: String? = null
 
+    /** 收到過幾顆新的水球（[publish] 加）。 */
+    private val _balls = MutableStateFlow(0L)
+
+    /** 最後一次送鍵（[send]）那時的 [_balls]：現在比它多，就是送了之後又來了水球（[ballSinceSend]）。 */
+    @Volatile private var ballsAtSend = 0L
+
+    /** 現在這個操作從頭再做一次沒關係（[navigate] 設）：還沒按會改到 PTT 上的東西的鍵（[noRepeat]）。 */
+    @Volatile private var repeatable = false
+
+    /** 一串鍵的第一個被水球吃掉、走到別的地方去了：[navigate] 收拾好從頭再做一次。不是 [UnexpectedScreenException]：中間接那個的人不能把它吃掉。 */
+    private class EatenKeyException : Exception()
+
     /**
      * 收到新的水球之後還沒送過鍵（收資料的那段設、[send] 清）：PTT 畫完水球可能停下來等一個鍵，等到的那個鍵只拿來收掉水球、不給底下那一頁
-     * （pttbbs `chat.c` 的 `chat_on_write_deliver` 畫完水球叫 `vkey()`：`can_pop_wmsg_ui` 過了才等，不在編輯器、聊天、發呆這幾種狀態裡的時候）。
+     * （pttbbs `chat.c` 的 `chat_on_msg_deliver` 畫完水球叫 `vkey()`：`can_pop_msg_ui` 過了才等，不在編輯器、聊天、發呆這幾種狀態裡的時候）。
      * 停下來等跟不等，PTT 送來的畫面一模一樣，所以 [send] 下一次送鍵先只送第一個鍵試試（[sendPastWaterBall]）。
      */
     @Volatile private var waterBallWaiting = false
@@ -137,7 +157,7 @@ class Session(
     /** 正在用 Ctrl-R 的訊息視窗（[replyWithCtrlR]、[confirmInChatWindow]）：這時畫出來的水球不算新的（[publish]）。 */
     @Volatile private var replaying = false
 
-    /** 最新收到的畫面最下面一列是不是水球（[screens] 看不到，已經換回去了）。 */
+    /** 最新收到的畫面上有沒有水球（[screens] 看不到，已經換回去了）。 */
     @Volatile private var ballShowing = false
 
     /** 這次連線跟誰有過水球（小寫；丟來的、丟出去的）：PTT 的 Ctrl-R 找得到他們，不用走名單（[replyWithCtrlR]）。 */
@@ -175,7 +195,7 @@ class Session(
     val newMail: StateFlow<Boolean?> get() = _newMail
 
     /**
-     * 別人丟來的水球：PTT 一畫在最下面一列就發一顆（[ScreenParser.waterBall]）。不用問、不用輪詢，是 PTT 自己送來的；
+     * 別人丟來的水球：PTT 一畫上來就發一顆（[ScreenParser.waterBall]）。不用問、不用輪詢，是 PTT 自己送來的；
      * 沒有人在收的時候最多留 64 顆。[screens] 與 [page] 看到的畫面已經把水球那一列換回原來的樣子。
      * PTT 畫完水球可能在等一個鍵收掉它：[send] 自己處理（見 [waterBallWaiting]），呼叫的人不用管。
      */
@@ -190,9 +210,8 @@ class Session(
                     terminal.feed(bytes)
                     // 一次更新拆成好幾段到：等收完才換畫面。後面一直沒來的話，連線關掉時（下面的 finally）才發出去
                     val ball = if (terminal.drawing) null else publish(terminal.snapshot())
-                    // 順序：先記「剛收到水球」、再加收到幾段、最後才發水球。[sendPastWaterBall] 看到「有回東西」時，回的是不是新的水球已經記好了；
+                    // 順序：先記「剛收到水球」（[publish]）、再加收到幾段、最後才發水球。[sendPastWaterBall] 看到「有回東西」時，回的是不是新的水球已經記好了；
                     // 收水球的人一拿到水球就送鍵的話，這一段也已經算進去了，不會被當成 PTT 對那個鍵的回應
-                    if (ball != null) waterBallWaiting = true
                     _received.value++
                     if (ball != null) _waterBalls.tryEmit(ball)
                 }
@@ -209,20 +228,26 @@ class Session(
     }
 
     /**
-     * 收到一段資料之後的畫面：先把蓋在最下面一列的水球遮掉（[WaterBallWatch]）再發出去；回傳新出現的水球（呼叫的人發到 [waterBalls]）。
+     * 收到一段資料之後的畫面：先把水球遮掉（[WaterBallWatch]）再發出去；回傳新出現的水球（呼叫的人發到 [waterBalls]）。
+     * 新的水球先記下來（[waterBallWaiting]、[_balls]）才換畫面：等畫面的人看到畫面變了，中間有沒有來過水球已經查得到（[ballSinceSend]）。
      * 只是水球蓋上來、遮掉之後跟現在的畫面一樣：不換畫面（換了，正在等「按鍵之後畫面變了」的人會把按鍵之前的畫面當成答案）。
      */
     private fun publish(raw: Screen): WaterBall? {
         val (screen, ball) = waterBallWatch.pass(raw)
         ballShowing = screen !== raw
+        // 開著 Ctrl-R 的訊息視窗時（[replyWithCtrlR]、[confirmInChatWindow]）：離開視窗 PTT 把原來的畫面連同還沒收掉的水球畫回來（`vscr_restore`），
+        // 那顆不是新的。這一兩秒裡真的新來的也分不出來，不記
+        val fresh = ball.takeUnless { replaying }
+        if (fresh != null) {
+            waterBallWaiting = true
+            _balls.value++
+        }
         if (screen === raw || screen.lines != _screens.value.lines) _screens.value = screen
         if (ball != null) {
             ballPeers += ball.from.lowercase()
             if (ScreenParser.waterBallToAngel(raw)) masters += ball.from.lowercase() else masters -= ball.from.lowercase()
         }
-        // 開著 Ctrl-R 的訊息視窗時（[replyWithCtrlR]、[confirmInChatWindow]）：離開視窗 PTT 把原來的畫面連同還沒收掉的水球畫回來（`vscr_restore`），
-        // 那顆不是新的。這一兩秒裡真的新來的也分不出來，不記
-        return ball.takeUnless { replaying }
+        return fresh
     }
 
     /**
@@ -232,6 +257,7 @@ class Session(
     suspend fun send(text: String) {
         if (_closed.value) throw SessionClosedException()
         sending.withLock {
+            ballsAtSend = _balls.value
             val rest = if (waterBallWaiting) sendPastWaterBall(text) else text
             if (rest.isNotEmpty()) write(rest)
         }
@@ -259,7 +285,7 @@ class Session(
     /**
      * 收到水球之後第一次送鍵（[waterBallWaiting]）：先只送 [text] 的第一個鍵（[firstKey]），等 PTT 回東西。
      * - [WATER_BALL_KEY_MS] 內一個 byte 都沒回：那個鍵被拿去收掉水球了（PTT 收掉水球不重畫），整段 [text] 照送
-     * - 回的是又一顆新的水球（同時來好幾顆時 PTT 一次秀一顆，一顆等一個鍵）：也是被吃掉了，再試一次
+     * - 回的是又一顆新的水球：那個鍵也是被吃掉了，再試一次
      * - 回了別的：底下那一頁收到第一個鍵了（PTT 沒在等），回傳剩下的
      *
      * 回傳還要送的。沒收到水球的時候不會走到這裡，送法跟平常一樣。
@@ -269,6 +295,7 @@ class Session(
         repeat(MAX_STEPS) {
             if (!waterBallWaiting || text.isEmpty()) return text
             waterBallWaiting = false
+            ballsAtSend = _balls.value
             val first = firstKey(text)
             val before = _received.value
             write(first)
@@ -277,6 +304,34 @@ class Session(
         }
         return text
     }
+
+    /** 最後一次送鍵之後來過水球：水球要是比鍵先到 PTT，第一個 byte 就被拿去收掉水球了（後面的照樣生效）。 */
+    private fun ballSinceSend(): Boolean = _balls.value != ballsAtSend
+
+    /**
+     * 送出 [keys]，等畫面從 [from] 變了回 true；[timeoutMs] 內一點都沒變回 false。
+     * 畫面還沒變就先收到水球：水球比鍵先到 PTT，第一個鍵被拿去收掉它了（PTT 收掉水球不重畫）。
+     * 再等 [WATER_BALL_KEY_MS] 都沒有變（只送一個鍵、或剩下的鍵沒有作用）就整段再送一次。
+     * 編輯器與存檔的提示不吃鍵（`can_pop_msg_ui` 不包括 `EDITING`），不再送。
+     */
+    private suspend fun sendUntilChanged(keys: String, from: Page, timeoutMs: Long = DEFAULT_TIMEOUT_MS): Boolean {
+        val editing = from is Page.Editor || from is Page.SavePrompt || from is Page.SignaturePrompt || from is Page.AnonymousPrompt
+        repeat(MAX_STEPS) {
+            send(keys)
+            val changed = withTimeoutOrNull(timeoutMs) {
+                if (!editing) combine(_screens, _balls) { screen, _ -> screen !== from.screen }.first { it || ballSinceSend() } else nextScreen(from.screen).let { true }
+            } ?: return false
+            if (changed || withTimeoutOrNull(WATER_BALL_KEY_MS) { nextScreen(from.screen) } != null) return true
+        }
+        return false
+    }
+
+    /** 送出 [keys] 之後畫面一直沒變：跟 [awaitPage] 等太久同一句。 */
+    private suspend fun sendOrTimeout(keys: String, from: Page) {
+        if (!sendUntilChanged(keys, from)) throw UnexpectedScreenException(timedOut(DEFAULT_TIMEOUT_MS), _screens.value)
+    }
+
+    private fun timedOut(timeoutMs: Long): String = "等了 ${timeoutMs / 1000} 秒還沒等到預期的畫面"
 
     /**
      * 等到畫面符合 [predicate]，而且之後 [quietMs] 內沒有再變。
@@ -309,7 +364,7 @@ class Session(
                 if (now === settled && !_closed.value) ScreenParser.parse(now).let { if (predicate(it)) return@withTimeoutOrNull it }
             }
             awaitPageLoop(quietFor, predicate)
-        } ?: throw UnexpectedScreenException("等了 ${timeoutMs / 1000} 秒還沒等到預期的畫面", _screens.value)
+        } ?: throw UnexpectedScreenException(timedOut(timeoutMs), _screens.value)
     }
 
     /** 等畫面安靜下來（[quietMs] 內沒變），回傳當時的頁面。不管是哪一頁。 */
@@ -330,7 +385,9 @@ class Session(
                     ScreenParser.newMail(page)?.let { _newMail.value = it }
                     return page
                 }
-            } else {
+            } else if (withTimeoutOrNull(WATER_BALL_KEY_MS) { nextScreen(current) } == null) {
+                // 停在別的畫面不動了，而送鍵之後來過水球：一串鍵的第一個被吃掉、剩下的走到別的地方去了。整個重做（[navigate]）
+                rerunIfBall()
                 nextScreen(current)
             }
         }
@@ -482,8 +539,9 @@ class Session(
      */
     suspend fun removeFavorite(board: Board): List<Board> = navigate {
         val list = favoriteCursorAt(board)
+        noRepeat()
         val confirm = press("d", list) { it is Page.ConfirmPrompt && it.text.startsWith("你確定刪除嗎") }
-        val after = press("y" + Keys.ENTER, confirm) { it is Page.Favorites } as Page.Favorites
+        val after = answer("y", confirm) { it is Page.Favorites } as Page.Favorites
         if (after.boards.any { it.index == board.index && it.name == board.name }) {
             throw UnexpectedScreenException("PTT 沒有把 ${board.name} 從我的最愛移除", after.screen)
         }
@@ -499,8 +557,9 @@ class Session(
         require(to >= 1) { "新位置要從 1 起" }
         val list = favoriteCursorAt(board)
         if (board.index == to) return@navigate readFavorites(list)
+        noRepeat()
         val prompt = press("M", list) { it is Page.MoveFavoritePrompt }
-        val after = press(to.toString() + Keys.ENTER, prompt) { it is Page.Favorites || it is Page.PressAnyKey }
+        val after = answer(to.toString(), prompt) { it is Page.Favorites || it is Page.PressAnyKey }
         if (after is Page.PressAnyKey) {
             val message = anyKeyMessage(after.screen)
             press(Keys.ENTER, after) { it is Page.Favorites }
@@ -520,6 +579,7 @@ class Session(
         val index = board.index
         val list = favoriteCursorAt(board)
         if (list.boards.any { it.index == index && it.unread != read }) return@navigate readFavorites(list)
+        noRepeat()
         val after = press(if (read) "v" else "V", list) { page ->
             page is Page.Favorites && page.boards.any { it.index == index && it.unread != read }
         } as Page.Favorites
@@ -670,6 +730,7 @@ class Session(
      * 接著主選單 `M` Enter 進【私人信件區】，上下鍵把游標移到「站內寄信」那項 Enter（真機的選單有兩項是 S 開頭：Send 與 Savemail，不按快捷鍵）→
      * 第 1 列「請輸入使用者代號:」打代號 Enter →（今日免費額度用完：「確定繼續？[y/N]」答 n，不代使用者花 Ptt 幣，不寄）→
      * 第 2 列「主題：」打標題 Enter → 編輯器打內文 → [finishMail]（存檔、簽名檔、自存底稿、任意鍵）→ 回到【私人信件區】。
+     * 代號、標題都是看到打對了才按 Enter（[answer]）。
      * 寄不出去（「使用者 [x] 無法收信」「信箱已滿，無法收信」「對方拒收」…）把 PTT 的話丟出來。
      */
     suspend fun sendMail(mail: NewMail): String = navigate {
@@ -680,7 +741,8 @@ class Session(
         }
         val back: (Page) -> Boolean = { it is Page.MailMenu && !it.noMail }
         val form = pressMenuItem(goToMailMenu(), "私人信件區", "站內寄信") { it.isMailStep(Page.MailForm.Step.RECIPIENT) }
-        val page = press(user.id + Keys.ENTER, form) {
+        noRepeat()
+        val page = answer(user.id, form) {
             it.isMailStep(Page.MailForm.Step.SUBJECT) || it.isMailStep(Page.MailForm.Step.QUOTA) || it is Page.PressAnyKey || back(it)
         }
         when {
@@ -688,7 +750,7 @@ class Session(
             page is Page.MailForm && page.step == Page.MailForm.Step.QUOTA -> declineQuota(page, back)
             back(page) -> throw UnexpectedScreenException("PTT 沒有收下收信人 ${user.id}，沒有寄", page.screen)
         }
-        val editor = press(clean(mail.title).trim() + Keys.ENTER, page) { it is Page.Editor || it is Page.PressAnyKey }
+        val editor = answer(clean(mail.title).trim(), page) { it is Page.Editor || it is Page.PressAnyKey }
         if (editor is Page.PressAnyKey) failMail(editor, user.id, back)
         finishMail(editor as Page.Editor, cleanBody(mail.body), mail.signature, mail.backup, back)
         user.id
@@ -713,6 +775,7 @@ class Session(
             throw UnexpectedScreenException("信箱變了：第 $index 封不是要回的那封，回信箱重新整理再回", list.screen)
         }
         val back: (Page) -> Boolean = { it is Page.MailList }
+        noRepeat()
         var page = pressOrNothing("y", list) { it is Page.MailForm || it is Page.PressAnyKey || it is Page.Editor }
             ?: throw UnexpectedScreenException("PTT 沒有反應：不能回這封信", list.screen)
         repeat(MAX_STEPS + 2) {
@@ -730,18 +793,18 @@ class Session(
                     failMail(p, null, back)
                 }
                 is Page.MailForm -> when (p.step) {
-                    Page.MailForm.Step.GROUP_REPLY -> press("r" + Keys.ENTER, p) { !it.isMailStep(Page.MailForm.Step.GROUP_REPLY) }
+                    Page.MailForm.Step.GROUP_REPLY -> answer("r", p) { !it.isMailStep(Page.MailForm.Step.GROUP_REPLY) }
                     Page.MailForm.Step.REREGISTERED -> {
                         dismissMessages(press("n" + Keys.ENTER, p) { !it.isMailStep(Page.MailForm.Step.REREGISTERED) }, back)
                         throw UnexpectedScreenException("寄件人的帳號被重新註冊過，收信的可能已經不是當初寄信的人：沒有寄", p.screen)
                     }
                     Page.MailForm.Step.KEEP_TITLE ->
-                        press((if (reply.title == null) "y" else "n") + Keys.ENTER, p) { !it.isMailStep(Page.MailForm.Step.KEEP_TITLE) }
+                        answer(if (reply.title == null) "y" else "n", p) { !it.isMailStep(Page.MailForm.Step.KEEP_TITLE) }
                     Page.MailForm.Step.NEW_TITLE ->
-                        press(Keys.ctrl('Y') + clean(reply.title.orEmpty()).trim() + Keys.ENTER, p) { !it.isMailStep(Page.MailForm.Step.NEW_TITLE) }
+                        answer(clean(reply.title.orEmpty()).trim(), p, NEW_TITLE_LABEL) { !it.isMailStep(Page.MailForm.Step.NEW_TITLE) }
                     Page.MailForm.Step.QUOTA -> declineQuota(p, back)
                     Page.MailForm.Step.QUOTE ->
-                        press((if (reply.quote) "y" else "n") + Keys.ENTER, p) { it is Page.Editor || it is Page.PressAnyKey }
+                        answer(if (reply.quote) "y" else "n", p) { it is Page.Editor || it is Page.PressAnyKey }
                     // 正在印收信人、標題（或認錯了）：等下一個畫面
                     else -> settleFrom(p)
                 }
@@ -775,7 +838,7 @@ class Session(
                     is Page.SignaturePrompt -> press(signature + Keys.ENTER, p) { it !is Page.SignaturePrompt }
                     is Page.BackupPrompt -> {
                         sent = true
-                        press((if (backup) "y" else "n") + Keys.ENTER, p) { it !is Page.BackupPrompt }
+                        answer(if (backup) "y" else "n", p) { it !is Page.BackupPrompt }
                     }
                     is Page.PressAnyKey -> {
                         messages += noticeAboveAnyKey(p.screen)
@@ -1048,6 +1111,7 @@ class Session(
             is ArticleRef.Pinned -> pinnedKeys(at, article, row)
         }
         val box = press(move + "Q", at) { it is Page.PressAnyKey && ScreenParser.articleInfo(it.screen) != null }
+        if (move.isNotEmpty()) rerunIfBall() // 移動的鍵可能被吃掉，看到的是別篇的
         val info = ScreenParser.articleInfo(box.screen)!!
         press(Keys.ENTER, box) { it is Page.ArticleList }
         info
@@ -1129,6 +1193,11 @@ class Session(
             is ArticleRef.Pinned -> Keys.END + Keys.UP.repeat(article.fromBottom)
         }
         var page = enterArticle(list, move, article)
+        if (row == null && move.isNotEmpty() && repeatable && ballSinceSend()) {
+            // 序號的第一個數字可能被水球吃掉，開到別篇；沒有 [row] 可以對，退回列表重來（[navigate]）
+            pressList(Keys.LEFT, page)
+            throw EatenKeyException()
+        }
         if (row != null && !seen && !page.isOf(row)) {
             val back = pressList(Keys.LEFT, page)
             page = when (article) {
@@ -1143,7 +1212,7 @@ class Session(
 
     /** 在列表 [list] 上按 [move] 移到那篇、Enter 打開。那篇被刪了（按 Enter PTT 不理，只有 Ctrl-L 重畫的列表）丟 [RefusedException]。 */
     private suspend fun enterArticle(list: Page.ArticleList, move: String, article: ArticleRef): Page.ArticleView {
-        send(move + Keys.ENTER + Keys.CTRL_L)
+        sendOrTimeout(move + Keys.ENTER + Keys.CTRL_L, list)
         var page = awaitPageWith(DEFAULT_TIMEOUT_MS, ::pageQuiet, list.screen) {
             it is Page.ArticleView || it is Page.PressAnyKey ||
                 (it is Page.ArticleList && it.drawing == Page.Drawing.DONE && it.cursor == (article as? ArticleRef.Numbered)?.index && it.atCursor?.deleted == true)
@@ -1210,11 +1279,15 @@ class Session(
 
     /**
      * 打 [index] Enter 跳過去。比最後一篇還大的 PTT 不動（pttbbs `search_num`）、一個字都不回，所以後面加 Ctrl-L，一定會重畫；
-     * 回傳的游標不一定在 [index]，呼叫的人自己看。
+     * 回傳的游標不一定在 [index]，呼叫的人自己看。序號的第一個數字被水球吃掉就跳到別的地方去了：再跳一次。
      */
-    private suspend fun jump(list: Page.ArticleList, index: Int): Page.ArticleList =
-        if (list.cursor == index) list
-        else pressList(index.toString() + Keys.ENTER + Keys.CTRL_L, list) { it.isBoard(list.board) && it.filtered == list.filtered }
+    private suspend fun jump(list: Page.ArticleList, index: Int): Page.ArticleList {
+        if (list.cursor == index) return list
+        val keys = index.toString() + Keys.ENTER + Keys.CTRL_L
+        val here = { p: Page.ArticleList -> p.isBoard(list.board) && p.filtered == list.filtered }
+        val landed = pressList(keys, list, here)
+        return if (landed.cursor != index && ballSinceSend()) pressList(keys, landed, here) else landed
+    }
 
     /**
      * [board] 裡序號比 [before] 小的文章（App 往下捲到底載入更舊的）：回傳畫面上看到的那些，至少大半頁（到第 1 篇為止）。
@@ -1263,7 +1336,8 @@ class Session(
 
     /**
      * 在 [board] 發一篇文章（pttbbs `do_general` → `vedit` → `write_file`）：
-     * 列表按 Ctrl-P → 種類打分類的號碼（不選就只按 Enter）→ 標題 Enter → 進編輯器（確定是插入模式、關掉自動縮排）→
+     * 列表按 Ctrl-P → 種類打分類的號碼（不選就只按 Enter）→ 標題 Enter（都是看到打對了才按，[answer]；
+     * 選了分類的話標題欄先有「[分類] 」，接在它後面打）→ 進編輯器（確定是插入模式、關掉自動縮排）→
      * 板主設的發文範本清掉（[clearTemplate]）→ 打內文 →
      * Ctrl-X 等「確定要儲存檔案嗎？」答 s → 之後的提示照問題答：簽名檔答 [NewPost.signature]、匿名板的名稱答 r（用真名）、「確定[y/N]」答 y、
      * 任意鍵按 Enter，直到回到文章列表。不能發文時的訊息按掉、原因丟出來。
@@ -1271,8 +1345,9 @@ class Session(
     suspend fun post(board: String, post: NewPost): Page.ArticleList = navigate {
         val form = openPostForm(board)
         val category = post.category?.takeIf { it in form.categories.indices }?.let { (it + 1).toString() } ?: ""
-        val titlePrompt = press(category + Keys.ENTER, form) { it is Page.PostForm && it.titleAsked }
-        var page = press(clean(post.title).trim() + Keys.ENTER, titlePrompt) { it is Page.Editor || it is Page.PressAnyKey }
+        noRepeat()
+        val titlePrompt = answer(category, form) { it is Page.PostForm && it.titleAsked }
+        var page = answer(clean(post.title).trim(), titlePrompt, TITLE_LABEL, keepPrefill = true) { it is Page.Editor || it is Page.PressAnyKey }
         if (page is Page.PressAnyKey) failPost(page)
         page = typeBody(clearTemplate(editorReady(page as Page.Editor)), cleanBody(withFooter(post.body, post.footer)))
         page = press(Keys.ctrl('X'), page) { it is Page.SavePrompt }
@@ -1294,7 +1369,7 @@ class Session(
      * 列表上游標移到序號 [index] 的那篇（[search] 有給的話是那次搜尋的結果裡的第幾筆）；[original] 是列表上的原文那一列，有給的話先對過、
      * 位移了就在附近找，找不到就不回（[moveTo]），免得回錯篇 → 按 `y` →「▲ 回應至 (F)看板 …」答 f（只回到看板，不寄給作者）→
      * 「採用原標題[Y/n]?」：[PostReply.title] 是 null 答 y，不然答 n、「新標題：」Ctrl-Y 清掉預填的再打 →
-     * 「請問要引用原文嗎」答 [PostReply.quote] → 編輯器打內文 → Ctrl-X、s → 簽名檔這些照 [post] 答完，回到列表。
+     * 「請問要引用原文嗎」答 [PostReply.quote]（這幾個都是看到打對了才按 Enter，[answer]）→ 編輯器打內文 → Ctrl-X、s → 簽名檔這些照 [post] 答完，回到列表。
      * 有引言時游標在引言第一行的行首（`vedit2`：不管有沒有引用，游標都從 (0,0) 開始）：內文打在引言上面、中間空一行（[above]）。
      *
      * 擋下來的情況：PTT 對 `y` 沒反應（不能在這個板發文，`CheckPostPerm`）、「無法回應至看板」（答 q）、「本板不開放回覆文章，要改回信給作者嗎」
@@ -1312,6 +1387,7 @@ class Session(
         val list = cursorOn(board, index, search, original)
         if (list.atCursor?.deleted == true) throw RefusedException("這篇文章已經被刪了", list.screen)
         val back: (Page) -> Boolean = { it is Page.ArticleList }
+        noRepeat()
         var page = pressOrNothing("y", list) { it is Page.ReplyPrompt || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：你在這個板不能發文（或這篇不能回）", list.screen)
         repeat(MAX_STEPS + 2) {
@@ -1321,7 +1397,7 @@ class Session(
                         dismissMessages(press("n" + Keys.ENTER, p) { it !is Page.ReplyPrompt }, back)
                         throw UnexpectedScreenException("這個板不開放回文", p.screen)
                     }
-                    p.toBoard -> press("f" + Keys.ENTER, p) { it.isReplyForm() || it is Page.PressAnyKey || it is Page.Editor }
+                    p.toBoard -> answer("f", p) { it.isReplyForm() || it is Page.PressAnyKey || it is Page.Editor }
                     else -> {
                         dismissMessages(press("q" + Keys.ENTER, p) { it !is Page.ReplyPrompt }, back)
                         throw UnexpectedScreenException("PTT 說無法回應至看板（你在這個板不能發文）", p.screen)
@@ -1341,11 +1417,11 @@ class Session(
                 }
                 is Page.ReplyForm -> when (p.step) {
                     Page.ReplyForm.Step.KEEP_TITLE ->
-                        press((if (reply.title == null) "y" else "n") + Keys.ENTER, p) { !it.isReplyStep(Page.ReplyForm.Step.KEEP_TITLE) }
+                        answer(if (reply.title == null) "y" else "n", p) { !it.isReplyStep(Page.ReplyForm.Step.KEEP_TITLE) }
                     Page.ReplyForm.Step.NEW_TITLE ->
-                        press(Keys.ctrl('Y') + clean(reply.title.orEmpty()).trim() + Keys.ENTER, p) { !it.isReplyStep(Page.ReplyForm.Step.NEW_TITLE) }
+                        answer(clean(reply.title.orEmpty()).trim(), p, NEW_TITLE_LABEL) { !it.isReplyStep(Page.ReplyForm.Step.NEW_TITLE) }
                     Page.ReplyForm.Step.QUOTE ->
-                        press((if (reply.quote) "y" else "n") + Keys.ENTER, p) { it is Page.Editor || it is Page.PressAnyKey }
+                        answer(if (reply.quote) "y" else "n", p) { it is Page.Editor || it is Page.PressAnyKey }
                     // 正在印板規、標題：等下一個畫面
                     Page.ReplyForm.Step.OTHER -> settleFrom(p)
                 }
@@ -1414,8 +1490,9 @@ class Session(
     suspend fun addFavorite(board: String): Boolean = navigate {
         val favorites = goToFavorites()
         if (favorites.boards.any { it.name.equals(board, ignoreCase = true) }) return@navigate false
+        noRepeat()
         val prompt = press("a", favorites) { it is Page.BoardNamePrompt && it.adding }
-        val page = press(board + Keys.ENTER, prompt) { it is Page.Favorites || it is Page.PressAnyKey }
+        val page = answer(board, prompt) { it is Page.Favorites || it is Page.PressAnyKey }
         if (page is Page.PressAnyKey) {
             val message = anyKeyMessage(page.screen)
             press(Keys.ENTER, page) { it is Page.Favorites }
@@ -1453,6 +1530,7 @@ class Session(
         var page: Page.BoardNamePrompt = prompt
         try {
             page = press(prefix + " ", prompt) { it is Page.BoardNamePrompt && it.candidates != null } as Page.BoardNamePrompt
+            rerunIfBall()
             repeat(MAX_COMPLETION_PAGES) {
                 names += page.candidates.orEmpty()
                 truncated = page.truncated
@@ -1474,6 +1552,7 @@ class Session(
         val all = press("y", favorites) { it is Page.Favorites && it.allBoards } as Page.Favorites
         val prompt = press("/", all) { it is Page.BoardKeywordPrompt }
         var page = press(clean(keyword) + Keys.ENTER, prompt) { (it is Page.Favorites && it.allBoards) || it is Page.PressAnyKey }
+        rerunIfBall()
         if (page is Page.PressAnyKey) {
             // 「沒有任何看板標題有此關鍵字」（`board_reload_and_check_empty`，按掉就清掉關鍵字、列回全部）
             val message = anyKeyMessage(page.screen)
@@ -1521,8 +1600,9 @@ class Session(
      * 「您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解」答 [type] 的號碼（作者本人、或 90 秒內推過的 PTT 不問，直接用 →），
      * 等「推 代號:」打 [text]，「確定[y/N]:」答 y。推完 PTT 回到文章或列表；要看到新推文請再 [reloadArticle]。
      * 不給推（「未達看板發文限制」「本板禁止快速連續推文，請再等 N 秒」…）的訊息按掉、原因丟出來。
-     * [text] 太長 PTT 把放不下的字丟掉、不說（`getdata` 的長度，[pushMaxBytes]）：打完字先看輸入框收下的跟 [text] 一不一樣，
-     * 不一樣就 Ctrl-C 清掉、不推，丟 [PushTooLongException]（照 PTT 問的「推 代號:」算出這個板的上限，[pushRoom]）。
+     * 字與 y 都是看到打對了才按 Enter（[fill]、[answer]）：剛好收到水球、被吃掉一個字時不會推出少字的、也不會默默沒推。
+     * [text] 太長 PTT 把放不下的字丟掉、不說（`getdata` 的長度，[pushMaxBytes]）：
+     * 輸入框沒有全部收下就 Ctrl-C 清掉、不推，丟 [PushTooLongException]（照 PTT 問的「推 代號:」算出這個板的上限，[pushRoom]）。
      */
     suspend fun push(
         board: String,
@@ -1533,6 +1613,7 @@ class Session(
         row: ArticleSummary? = null,
     ): Unit = navigate {
         val view = goToArticle(board, article, search, row)
+        noRepeat()
         var page = press("X", view) { it is Page.PushPrompt || it is Page.CommentPrompt || it is Page.PressAnyKey || isForcedPushQuestion(it.screen) }
         if (isForcedPushQuestion(page.screen)) {
             // 板主在禁止推文的板：PTT 問要不要以管理身份強制推文。不替使用者用管理身份推，答預設的不要（Enter），PTT 回到文章
@@ -1556,15 +1637,15 @@ class Session(
         val content = Big5Uao.decode(Big5Uao.encode(clean(text).trim()))
         require(content.isNotEmpty()) { "推文沒有內容" }
         val prompt = page.screen.lines.last().trimEnd()
-        val typed = press(content, page) { typedPush(it.screen, prompt).isNotEmpty() }
-        val got = typedPush(typed.screen, prompt)
-        if (got != content) {
-            press(Keys.ctrl('C'), typed) { it is Page.ArticleView || it is Page.ArticleList }
-            throw PushTooLongException(pushRoom(prompt, Big5Uao.encode(got).size), typed.screen)
+        val typed = fill(content, page, label = prompt)
+        if (typed.garbled || typed.text.isNullOrEmpty()) failGarbled()
+        if (typed.cut) {
+            press(Keys.ctrl('C'), typed.page) { it is Page.ArticleView || it is Page.ArticleList }
+            throw PushTooLongException(pushRoom(prompt, Big5Uao.encode(typed.text).size), typed.page.screen)
         }
-        page = press(Keys.ENTER, typed) { it is Page.ConfirmPrompt || it is Page.PressAnyKey }
+        page = press(Keys.ENTER, typed.page) { it is Page.ConfirmPrompt || it is Page.PressAnyKey }
         if (page is Page.PressAnyKey) failWith(page, "PTT 不讓推文")
-        page = press("y" + Keys.ENTER, page) { it !is Page.ConfirmPrompt }
+        page = answer("y", page, last = true) { it !is Page.ConfirmPrompt }
         if (page is Page.PressAnyKey) failWith(page, "推文沒有送出")
         if (page !is Page.ArticleView && page !is Page.ArticleList) {
             throw UnexpectedScreenException("推文之後停在認不出來的畫面", page.screen)
@@ -1577,16 +1658,12 @@ class Session(
      */
     private fun isForcedPushQuestion(screen: Screen): Boolean = screen.lines.last().contains("要以管理身份強制")
 
-    /** 推文輸入框（最下面一列「推 代號:」[prompt] 後面）裡打了的字；最下面一列不是這個輸入框是空的。 */
-    private fun typedPush(screen: Screen, prompt: String): String =
-        screen.lines.last().takeIf { it.startsWith(prompt) }?.substring(prompt.length)?.trim().orEmpty()
-
     /**
      * 刪掉自己的文章（pttbbs `del_post`）：列表上游標移到序號 [index] 的那篇按 `d`，
      * 等「請確定刪除(Y/N)?[N]」（[Page.DeletePrompt]）答 y，列表上那篇的作者變成「-」、標題「(本文已被刪除) [代號]」。
      * 看板上的人少的時候 PTT 不留那一列（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）：那篇直接不見、後面的序號往前移一號，原序號換成別篇或沒了。
      * 真機答 y 之後是「請按任意鍵繼續」（同一張表單印「已刪除文章。」，或疊在列表上）：按掉它，看那篇是不是真的刪了
-     * （變成「-」、或不見了），刪了就算成功。記著的列表序號可能都位移了：併列表時 [updatedWith] 會對出來。
+     * （變成「-」、或不見了），刪了就算成功、沒刪掉就丟例外；沒有任意鍵、直接回到列表的也一樣看。記著的列表序號可能都位移了：併列表時 [updatedWith] 會對出來。
      * 不是自己的文章、或這個板不給刪時 PTT 一個字都不回（`DONOTHING`）：等 [SHORT_TIMEOUT_MS] 沒反應就丟例外。
      * [search] 有給的話 [index] 是那次搜尋結果裡的第幾筆（[cursorInBoard]）。
      */
@@ -1594,13 +1671,13 @@ class Session(
         val list = cursorInBoard(board, index, search, row)
         val at = list.cursor ?: index
         val target = list.articles.firstOrNull { it.index == at }
+        noRepeat()
         val prompt = pressOrNothing("d", list) { it is Page.DeletePrompt || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：只能刪自己的文章，有些板也不給自刪", list.screen)
         if (prompt is Page.PressAnyKey) failWith(prompt, "PTT 不讓刪")
-        val after = press("y" + Keys.ENTER, prompt) { it is Page.ArticleList || it is Page.PressAnyKey }
-        if (after !is Page.PressAnyKey) return@navigate after as Page.ArticleList
-        val message = noticeAboveAnyKey(after.screen)
-        val back = press(Keys.ENTER, after) { it is Page.ArticleList } as Page.ArticleList
+        val after = answer("y", prompt, last = true) { it is Page.ArticleList || it is Page.PressAnyKey }
+        val message = if (after is Page.PressAnyKey) noticeAboveAnyKey(after.screen) else ""
+        val back = (if (after is Page.PressAnyKey) unconfirmed { press(Keys.ENTER, after) { it is Page.ArticleList } } else after) as Page.ArticleList
         val now = back.articles.firstOrNull { it.index == at }
         // 留著那列是「-」；沒留的話那個序號換成了別篇、或是最後一篇就沒了
         val removed = target != null && (now == null || (!now.deleted && !now.isSameArticle(target)))
@@ -1622,16 +1699,17 @@ class Session(
 
     /**
      * 改自己文章的標題（pttbbs `edit_title`）：游標移到那篇按 `T`，第 22 列「標題：舊標題」，
-     * Ctrl-Y 把舊的清掉、打 [title] Enter，「確定(Y/N)?[n]」答 y。
+     * Ctrl-Y 把舊的清掉、打 [title]，看到打對了才 Enter（[answer]），「確定(Y/N)?[n]」答 y。
      * 要扣稿費的（「修改此標題需扣除全部稿費」）答 n、原因丟出來，不代使用者花錢。不給改的 PTT 沒反應或說「無法修改標題: …」。
      * [search] 有給的話 [index] 是那次搜尋結果裡的第幾筆（[cursorInBoard]）。
      */
     suspend fun editTitle(board: String, index: Int, title: String, search: ArticleSearch? = null, row: ArticleSummary? = null): Page.ArticleList = navigate {
         val list = cursorInBoard(board, index, search, row)
+        noRepeat()
         val prompt = pressOrNothing("T", list) { it is Page.TitlePrompt || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：只能改自己文章的標題", list.screen)
         if (prompt is Page.PressAnyKey) failWith(prompt, "PTT 不讓改標題")
-        val confirm = press(Keys.ctrl('Y') + clean(title).trim() + Keys.ENTER, prompt) {
+        val confirm = answer(clean(title).trim(), prompt, TITLE_LABEL) {
             it is Page.ConfirmPrompt || it is Page.ArticleList || it is Page.PressAnyKey
         }
         when (confirm) {
@@ -1644,7 +1722,7 @@ class Session(
             }
             else -> Unit
         }
-        val after = press("y" + Keys.ENTER, confirm) { it is Page.ArticleList || it is Page.PressAnyKey }
+        val after = answer("y", confirm, last = true) { it is Page.ArticleList || it is Page.PressAnyKey }
         if (after is Page.PressAnyKey) failWith(after, "標題沒有改成")
         after as Page.ArticleList
     }
@@ -1674,6 +1752,7 @@ class Session(
         row: ArticleSummary? = null,
     ): Page.ArticleList = navigate {
         val list = cursorInBoard(board, index, search, row)
+        noRepeat()
         var editor = pressOrNothing("E", list) { it is Page.Editor || it is Page.PressAnyKey }
             ?: throw UnexpectedScreenException("PTT 沒有反應：只能編輯自己的文章", list.screen)
         if (editor is Page.PressAnyKey) failWith(editor, "PTT 不讓編輯")
@@ -1864,7 +1943,7 @@ class Session(
                 is Page.ArticleList -> return p
                 is Page.SignaturePrompt -> press(signature + Keys.ENTER, p) { it !is Page.SignaturePrompt }
                 is Page.AnonymousPrompt -> press("r" + Keys.ENTER, p) { it !is Page.AnonymousPrompt }
-                is Page.ConfirmPrompt -> press("y" + Keys.ENTER, p) { it !is Page.ConfirmPrompt }
+                is Page.ConfirmPrompt -> answer("y", p) { it !is Page.ConfirmPrompt }
                 is Page.PressAnyKey -> {
                     messages += anyKeyMessage(p.screen)
                     press(Keys.ENTER, p) { it !is Page.PressAnyKey }
@@ -1917,7 +1996,7 @@ class Session(
         val jumped = { p: Page ->
             (p is Page.ArticleList && p.isBoard(board) && !p.filtered && !p.screen.lines.last().contains(AID_PROMPT)) || p is Page.PressAnyKey
         }
-        val found = passSlowAlerts(press(aid + Keys.ENTER, prompt, jumped), jumped)
+        val found = passSlowAlerts(answer(aid, prompt, expect = jumped), jumped)
         if (found is Page.PressAnyKey) {
             val refused = ScreenParser.activityAlert(found.screen)
             press(Keys.ENTER, found) { it is Page.ArticleList }
@@ -1933,8 +2012,7 @@ class Session(
 
     /** 送出 [keys]，等畫面變成 [expect] 的樣子；[SHORT_TIMEOUT_MS] 內畫面一點都沒變就回 null（PTT 對不給做的事常常一個字都不回）。 */
     private suspend fun pressOrNothing(keys: String, from: Page, expect: (Page) -> Boolean): Page? {
-        send(keys)
-        if (withTimeoutOrNull(SHORT_TIMEOUT_MS) { nextScreen(from.screen) } == null) return null
+        if (!sendUntilChanged(keys, from, SHORT_TIMEOUT_MS)) return null
         return awaitPage(predicate = expect)
     }
 
@@ -1973,13 +2051,165 @@ class Session(
     /** 拿掉送給 PTT 會出事的控制字元（Esc 會被當成按鍵、Ctrl 字母是編輯器的指令）；只留 Tab。 */
     private fun clean(text: String): String = text.filterNot { it < ' ' && it != '\t' }
 
-    /** 一次只跑一個操作。上一個做到一半被取消的話，先收拾好（[awaitAnswer]、[cancelSearchPrompt]）再開始。 */
+    /**
+     * 一次只跑一個操作。上一個做到一半被取消的話，先收拾好（[awaitAnswer]、[cancelSearchPrompt]）再開始。
+     * [block] 途中一串鍵的第一個被水球吃掉（[EatenKeyException]）：退回認得的畫面（[backOut]）從頭再做，最多 [MAX_RERUNS] 次；
+     * 最後一次與按了 [noRepeat] 之後的不再重做，照看到的畫面處理。
+     */
     private suspend fun <T> navigate(block: suspend () -> T): T = withContext(dispatcher) {
         navigation.withLock {
-            awaitAnswer()
-            cancelSearchPrompt()
-            block()
+            var reruns = 0
+            var done: Result<T>? = null
+            while (done == null) {
+                awaitAnswer()
+                cancelSearchPrompt()
+                repeatable = reruns < MAX_RERUNS
+                try {
+                    done = Result.success(block())
+                } catch (_: EatenKeyException) {
+                    reruns++
+                    repeatable = false
+                    backOut()
+                } finally {
+                    repeatable = false
+                }
+            }
+            done.getOrThrow()
         }
+    }
+
+    /** 接下來要按會改到 PTT 上的東西的鍵（推文、發文、刪除…）：之後不再整個重做（[navigate]），改成每一步核對過才確認（[answer]）。 */
+    private fun noRepeat() {
+        repeatable = false
+    }
+
+    /** 剛剛送的一串字，第一個可能被水球吃掉、看起來有結果但不是要的那個（搜到別的關鍵字、查到別人）：重做。不能重做的時候照舊往下走。 */
+    private fun rerunIfBall() {
+        if (repeatable && ballSinceSend()) throw EatenKeyException()
+    }
+
+    /**
+     * 鍵被水球吃掉、後面的字打到別的地方去了：退回認得的一頁。只取消、不確認任何東西：任意鍵按掉，編輯器放棄，
+     * 其他（輸入框、確認提示、認不得的畫面）按 Ctrl-C（pttbbs `vgetstring` 清掉打的字、當成沒有回答）。按了沒反應就停。
+     */
+    private suspend fun backOut() {
+        repeat(MAX_STEPS) {
+            val page = awaitQuiet()
+            when {
+                page is Page.PressAnyKey -> pressOrNothing(Keys.ENTER, page) { true } ?: return
+                page is Page.Editor || page is Page.SavePrompt -> return abandonEditor(page)
+                isResting(page) -> return
+                else -> pressOrNothing(Keys.ctrl('C'), page) { true } ?: return
+            }
+        }
+    }
+
+    /** 沒有開著提示、可以從那裡走到別頁的畫面。文章列表最下面一列還是提示（[Page.Drawing.COVERED]）的不算。 */
+    private fun isResting(page: Page): Boolean = when (page) {
+        is Page.ArticleList -> page.drawing != Page.Drawing.COVERED
+        is Page.MainMenu, is Page.Favorites, is Page.ClassRoot, is Page.ArticleView, is Page.MailMenu, is Page.MailList,
+        is Page.TalkMenu, is Page.UserList, is Page.UserMenu -> true
+        else -> false
+    }
+
+    /**
+     * [fill] 之後：[page] 是現在的畫面，[text] 是輸入框裡的字；輸入框不見了（那個字自己就生效了）是 null。
+     * [garbled] 是打進去的不對；只是少了幾個字（PTT 的輸入框收不下，[isPartOf]）不算，看 [cut]。
+     */
+    private class Filled(val page: Page, val text: String?, private val wanted: String, val garbled: Boolean = false) {
+        val cut: Boolean get() = text != null && !text.equals(wanted, ignoreCase = true)
+    }
+
+    /** [text] 送到 PTT 再畫回來會是什麼樣子：Big5 沒有的字會換掉、控制字元不收、頭尾的空白看不出來。 */
+    private fun echoed(text: String): String = Big5Uao.decode(Big5Uao.encode(text.filterNot { it < ' ' })).trim()
+
+    /**
+     * [now] 上輸入框裡打了什麼（pttbbs `vgetstring` 打一個字畫一個字）。[prompt] 是還沒打字的畫面。
+     * 有 [label]（「標題：」這種前面固定、後面可能預填的）就看那一列 [label] 後面的字；
+     * 沒有的話找從 [prompt] 多了字的那一列（提示的字沒變、後面多出來的）。都沒變是空字串，提示不見了是 null。
+     */
+    private fun typedIn(now: Screen, prompt: Screen, label: String?): String? {
+        if (label != null) {
+            val row = prompt.lines.indexOfLast { it.trimStart().startsWith(label) }
+            if (row >= 0) return now.lines[row].trimStart().takeIf { it.startsWith(label) }?.removePrefix(label)?.trim()
+        }
+        val changed = now.lines.indices.filter { now.lines[it].trimEnd() != prompt.lines[it].trimEnd() }
+        if (changed.isEmpty()) return ""
+        return changed.firstNotNullOfOrNull { row ->
+            prompt.lines[row].trimEnd().takeIf { it.isNotEmpty() && now.lines[row].startsWith(it) }?.let { now.lines[row].removePrefix(it).trim() }
+        }
+    }
+
+    /** [typed] 是不是 [wanted] 丟掉幾個字之後的樣子（剩一格時中文放不下、後面的英數字還放得下，所以不一定是前面一段）。大小寫不管。 */
+    private fun isPartOf(typed: String, wanted: String): Boolean {
+        var at = 0
+        return typed.all { c -> wanted.indexOf(c, at, ignoreCase = true).also { at = it + 1 } >= 0 }
+    }
+
+    /**
+     * 在 [prompt] 的輸入框打 [text]，**不按 Enter**，看畫面上打進去的對不對（[typedIn]）：第一個 byte 被水球吃掉時少一個字，
+     * 中文只剩半個字、後面全部亂掉。不對就 Ctrl-Y 清掉重打。
+     * 有 [label] 而裡面有預填的字：先清掉；[keepPrefill]（選了分類的「[分類] 」）就接在它後面打，重打時一起補回去。
+     * 大小寫不管：有的輸入框會自己轉小寫（`LCECHO`）。
+     * 沒有水球而收下的少了幾個字（PTT 的輸入框只收得下那麼多，放不下的丟掉）、或重打還是一樣：就是這樣了，回傳給呼叫的人決定。
+     */
+    private suspend fun fill(text: String, prompt: Page, label: String? = null, keepPrefill: Boolean = false): Filled {
+        val prefill = if (label != null) typedIn(prompt.screen, prompt.screen, label).orEmpty() else ""
+        val whole = if (keepPrefill && prefill.isNotEmpty()) "$prefill $text" else text
+        val wanted = echoed(whole)
+        if (label != null && prefill == wanted) return Filled(prompt, prefill, wanted)
+        var keys = if (prefill.isNotEmpty() && !keepPrefill) Keys.ctrl('Y') + text else text
+        var page = prompt
+        var last: String? = null
+        repeat(MAX_STEPS) {
+            val ballWaiting = waterBallWaiting
+            if (sendUntilChanged(keys, page, SHORT_TIMEOUT_MS)) {
+                val quiet = { p: Page -> if (typedIn(p.screen, prompt.screen, label).equals(wanted, ignoreCase = true)) QUIET_MS else BODY_QUIET_MS }
+                page = awaitPageWith(DEFAULT_TIMEOUT_MS, quiet, page.screen) { true }
+            }
+            val typed = typedIn(page.screen, prompt.screen, label)
+            if (typed == null || typed.equals(wanted, ignoreCase = true)) return Filled(page, typed, wanted)
+            val short = typed.isNotEmpty() && !ballWaiting && !ballSinceSend() && isPartOf(typed, wanted)
+            if (short || typed == last) return Filled(page, typed, wanted, garbled = !short)
+            last = typed
+            keys = Keys.ctrl('Y') + whole
+        }
+        return Filled(page, last, wanted, garbled = true)
+    }
+
+    /**
+     * 回答 [prompt]：打 [text]、看到打對了才按 Enter（[fill]），等 [expect]。最後會改到 PTT 上的東西的那一步都用這個：
+     * 被水球吃掉的字不會默默變成「沒有確認」或別的標題。打不對就取消（[backOut]）、丟出來，**沒有送出**。
+     * [last]：按了這個 Enter 就做下去了，之後才出錯的丟 [UnconfirmedException]。
+     */
+    private suspend fun answer(
+        text: String,
+        prompt: Page,
+        label: String? = null,
+        keepPrefill: Boolean = false,
+        last: Boolean = false,
+        expect: (Page) -> Boolean,
+    ): Page {
+        if (text.isEmpty() && label == null) return press(Keys.ENTER, prompt, expect)
+        val filled = fill(text, prompt, label, keepPrefill)
+        if (filled.garbled) failGarbled()
+        val confirm: suspend () -> Page = { if (filled.text == null) awaitPage(predicate = expect) else press(Keys.ENTER, filled.page, expect) }
+        return if (last) unconfirmed(confirm) else confirm()
+    }
+
+    /** 最後的確認送出去之後的 [block]：連線斷了、等不到結果都不知道做成了沒有，丟 [UnconfirmedException]。 */
+    private suspend fun <T> unconfirmed(block: suspend () -> T): T = try {
+        block()
+    } catch (e: SessionClosedException) {
+        throw UnconfirmedException(e)
+    } catch (e: UnexpectedScreenException) {
+        throw UnconfirmedException(e)
+    }
+
+    /** 打進輸入框的字不對：取消掉，說沒有送出。 */
+    private suspend fun failGarbled(): Nothing {
+        backOut()
+        throw UnexpectedScreenException("打字的時候剛好收到水球，字沒有打對，沒有送出。請再試一次", _screens.value)
     }
 
     /**
@@ -2067,8 +2297,10 @@ class Session(
     private suspend fun runSearch(board: String, search: ArticleSearch, from: Page.ArticleList): Page.ArticleList? {
         val prompt = press(search.kind.key, from) { it.screen.lines.last().contains(search.kind.prompt) }
         val searched = { p: Page -> (p is Page.ArticleList && p.isBoard(board) && p.filtered) || p is Page.PressAnyKey }
-        send(search.query + Keys.ENTER)
-        val result = passSlowAlerts(awaitPageWith(DEFAULT_TIMEOUT_MS, ::listQuiet, prompt.screen, searched), searched)
+        sendOrTimeout(search.query + Keys.ENTER, prompt)
+        val answered = awaitPageWith(DEFAULT_TIMEOUT_MS, ::listQuiet, prompt.screen, searched)
+        rerunIfBall() // 關鍵字的第一個字可能被吃掉，搜的是別的字
+        val result = passSlowAlerts(answered, searched)
         if (result is Page.PressAnyKey) {
             // 「 ◆ 找不到符合條件的文章。 [按任意鍵繼續]」（`vshowmsg`，真機確認）：按掉它就回到整個列表
             val message = anyKeyMessage(result.screen)
@@ -2103,23 +2335,33 @@ class Session(
         var page = from ?: awaitQuiet()
         var tries = 0
         var message = ""
+        // 送出進板的鍵。途中來過水球的不算試過：板名前面的 s 可能被吃掉，板名打到別的地方去了，收拾好再送
+        suspend fun enter(keys: String, p: Page): Page {
+            val after = enterBoard(keys, p)
+            if (!ballSinceSend()) {
+                tries++
+                return after
+            }
+            backOut()
+            return awaitQuiet()
+        }
         repeat(MAX_STEPS) {
             page = when (val p = page) {
                 is Page.ArticleList -> when {
                     p.isBoard(name) -> return p
                     tries > 0 -> cannotEnter(name, message, p)
-                    else -> enterBoard("s" + name + Keys.ENTER, p).also { tries++ }
+                    else -> enter("s" + name + Keys.ENTER, p)
                 }
                 is Page.Favorites -> when {
                     tries >= MAX_ENTER_TRIES -> cannotEnter(name, message, p)
                     tries == 0 && p.boards.any { !it.isFolder && it.name.equals(name, ignoreCase = true) } ->
-                        enterBoard("s" + name + Keys.ENTER + Keys.ENTER, p).also { tries++ }
-                    else -> enterBoard(selectFromMainMenu(name), p).also { tries++ }
+                        enter("s" + name + Keys.ENTER + Keys.ENTER, p)
+                    else -> enter(selectFromMainMenu(name), p)
                 }
                 is Page.ClassRoot ->
-                    if (tries >= MAX_ENTER_TRIES) cannotEnter(name, message, p) else enterBoard(selectFromMainMenu(name), p).also { tries++ }
+                    if (tries >= MAX_ENTER_TRIES) cannotEnter(name, message, p) else enter(selectFromMainMenu(name), p)
                 is Page.MainMenu ->
-                    if (tries > 0) cannotEnter(name, message, p) else enterBoard("s" + name + Keys.ENTER, p).also { tries++ }
+                    if (tries > 0) cannotEnter(name, message, p) else enter("s" + name + Keys.ENTER, p)
                 is Page.ArticleView -> press(Keys.LEFT, p) { it !is Page.Unknown }
                 // 比一頁長的進板畫面（兩個 End 都被它吃掉）、進板時的訊息（pttbbs `say_enter_failed`：「您沒有進入此看板的權限！」）
                 is Page.PressAnyKey -> {
@@ -2149,7 +2391,7 @@ class Session(
      * 不收找看板的輸入框（[Page.BoardNamePrompt]）：那是還沒吃完先打的字的中間畫面。
      */
     private suspend fun enterBoard(keys: String, from: Page): Page {
-        send(keys + Keys.END + Keys.END + Keys.CTRL_L)
+        sendOrTimeout(keys + Keys.END + Keys.END + Keys.CTRL_L, from)
         return awaitPage(after = from.screen) { it !is Page.Unknown && it !is Page.BoardNamePrompt }
     }
 
@@ -2173,7 +2415,7 @@ class Session(
 
     /** 送出 [keys]，等畫面從 [from] 變了、而且符合 [expect]。 */
     private suspend fun press(keys: String, from: Page, expect: (Page) -> Boolean): Page {
-        send(keys)
+        sendOrTimeout(keys, from)
         return awaitPage(after = from.screen, predicate = expect)
     }
 
@@ -2182,7 +2424,7 @@ class Session(
      * 搜尋打完關鍵字，標題列先變「系列《》」，最下面那列「搜尋作者: …」要到最後才換掉，中間是搜尋之前的列表。
      */
     private suspend fun pressList(keys: String, from: Page, expect: (Page.ArticleList) -> Boolean = { true }): Page.ArticleList {
-        send(keys)
+        sendOrTimeout(keys, from)
         return awaitPageWith(DEFAULT_TIMEOUT_MS, ::listQuiet, from.screen) { it is Page.ArticleList && expect(it) } as Page.ArticleList
     }
 
@@ -2193,10 +2435,18 @@ class Session(
      * 文章（或信）裡按 [keys]，後面加 Ctrl-L（[Keys.CTRL_L]）：PTT 清掉畫面、由上往下整頁重畫，進度列最後才畫
      * （pttbbs `system_key_hook` → `redrawwin`、pfterm `doupdate` 一列一列由上往下），所以進度列畫到「離開」（[Page.ArticleView.footerDone]）
      * 就是整頁都到了，不用再等安靜 [QUIET_MS]（BePTT 也是看進度列完整就往下）。沒畫到「離開」的照舊等安靜。
+     * [keys] 被水球吃掉時只剩 Ctrl-L 有作用，重畫的還是同一頁（不符合 [expect]）：再按一次。
      */
     private suspend fun pressPage(keys: String, from: Page, expect: (Page.ArticleView) -> Boolean): Page.ArticleView {
-        send(keys + Keys.CTRL_L)
-        return awaitPageWith(DEFAULT_TIMEOUT_MS, ::pageQuiet, from.screen) { it is Page.ArticleView && expect(it) } as Page.ArticleView
+        var before = from
+        repeat(MAX_STEPS) {
+            sendOrTimeout(keys + Keys.CTRL_L, before)
+            val quiet = { p: Page -> if (p is Page.ArticleView && !expect(p)) BODY_QUIET_MS else pageQuiet(p) }
+            val page = awaitPageWith(DEFAULT_TIMEOUT_MS, quiet, before.screen) { it is Page.ArticleView && (expect(it) || ballSinceSend()) } as Page.ArticleView
+            if (expect(page)) return page
+            before = page
+        }
+        throw UnexpectedScreenException("按了 $MAX_STEPS 次還沒翻到要的那頁", before.screen)
     }
 
     private fun pageQuiet(page: Page): Long = if (page is Page.ArticleView && page.footerDone) 0L else QUIET_MS
@@ -2216,7 +2466,9 @@ class Session(
         val talk = press("t" + Keys.ENTER, menu, ::isTalkMenu)
         val prompt = pressMenuItem(talk, "休閒聊天區", "查詢網友") { p -> p.screen.lines.any { it.contains("請輸入使用者代號") } }
         val answered = { p: Page -> isTalkMenu(p) || p is Page.PressAnyKey || p.screen.lines.any { it.contains("《ＩＤ暱稱》") } }
-        val result = passSlowAlerts(press(clean(id) + Keys.ENTER, prompt, answered), answered)
+        val first = press(clean(id) + Keys.ENTER, prompt, answered)
+        rerunIfBall() // 代號的第一個字可能被吃掉，查到的是別人、或查無此人
+        val result = passSlowAlerts(first, answered)
         // 「使用限制 / 查詢」：PTT 不給查（查太頻繁），說了原因、不印資料。按掉回到選單，把原因丟出來，不當成查無此人
         ScreenParser.activityAlert(result.screen)?.let { refused ->
             val back = press(Keys.ENTER, result) { isTalkMenu(it) || it is Page.PressAnyKey }
@@ -2315,7 +2567,7 @@ class Session(
      * 1. 沒反應：對方不收（`iswritable_stat` 的 `WMSG_ACCEPTS`：關閉，或只收好友而你不是）。名單上記號是關閉的不按，直接算不收
      * 2. 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎[Y/n]？」（自己的呼叫器是關閉時才問，`my_write_check_wmsg_status`）：
      *    答 n（不替使用者改呼叫器）；之後沒有問內容就是沒丟（[WaterBallResult.PAGER_OFF]）
-     * 3. 第 0 列「丟代號:」：先對代號（對不上就 Ctrl-C 取消、報錯，不丟給別人），打內容 Enter
+     * 3. 第 0 列「丟代號:」：先對代號（對不上就 Ctrl-C 取消、報錯，不丟給別人），打內容、看到打對了才 Enter（[answer]）
      * 4. 第 0 列「丟代號: 內容 [Y/n]: 」：答 y
      * 5. 結果畫在最下面一列（pttbbs `chat.c` 的 `my_write`、`chat_write_deliver`）：「訊息砸過去了」「對方拒收了」「對方不行了」「沒打中」，或任意鍵的「對方已不在站上了。」（按掉）。
      *    「再補上一粒」「對方已落跑了(不在站上)」現在的原始碼沒有，線上的版本不一定一樣，也認。
@@ -2460,6 +2712,7 @@ class Session(
             if (seen.size >= MAX_CHAT_TABS || !seen.add(chatTabKey(page.screen))) return null
             page = pressOrNothing(Keys.TAB, page) { isChatReady(it.screen) } ?: return null
         }
+        noRepeat()
         val typed = press(message, page) { isChatWith(it.screen, target) && chatInput(it.screen, target).isNotEmpty() }
         val before = chatOutcomes(typed.screen)
         send(Keys.ENTER)
@@ -2548,10 +2801,12 @@ class Session(
     private suspend fun throwAtRow(list: Page.UserList, target: String, row: Int, message: String): WaterBallResult {
         if (ScreenParser.pagerOf(list.screen, target, row)?.blocksWaterballs == true) return WaterBallResult.REJECTED
         val onTarget = cursorOnUser(list, target, row)
+        noRepeat()
         var page = pressOrNothing("w", onTarget) { isWaterPrompt(it.screen) || isPagerQuestion(it.screen) || it is Page.PressAnyKey }
             ?: return WaterBallResult.REJECTED
         if (isPagerQuestion(page.screen)) {
-            page = press("n" + Keys.ENTER, page) { !isPagerQuestion(it.screen) }
+            // 預設是要打開：n 被水球吃掉、只剩 Enter 就替使用者改了呼叫器，所以看到打對了才按
+            page = answer("n", page) { !isPagerQuestion(it.screen) }
             if (!isWaterPrompt(page.screen)) return WaterBallResult.PAGER_OFF
         }
         if (page is Page.PressAnyKey && !isWaterPrompt(page.screen)) return waterBallFailure(page.screen.lines.last()) ?: unexpectedAnyKey(page)
@@ -2559,7 +2814,7 @@ class Session(
         if (!page.screen.lines.first().trimStart().startsWith("丟$target:", ignoreCase = true)) {
             throw UnexpectedScreenException("PTT 問的不是丟給 $target 的水球，沒有丟", page.screen)
         }
-        val confirm = press(message + Keys.ENTER, page) { isWaterConfirm(it.screen) || it is Page.PressAnyKey || it is Page.UserList }
+        val confirm = answer(message, page) { isWaterConfirm(it.screen) || it is Page.PressAnyKey || it is Page.UserList }
         if (!isWaterConfirm(confirm.screen)) {
             return waterBallFailure(confirm.screen.lines.last())
                 ?: if (confirm is Page.PressAnyKey) unexpectedAnyKey(confirm) else throw UnexpectedScreenException("PTT 沒有問要不要丟，沒有丟", confirm.screen)
@@ -2643,7 +2898,11 @@ class Session(
         val prompt = press("s", list) { isUserIdPrompt(it.screen) }
         send(clean(id) + Keys.ENTER)
         var after = withTimeoutOrNull(SHORT_TIMEOUT_MS) { awaitPage(after = prompt.screen) { !isUserIdPrompt(it.screen) } }
-            ?: press(Keys.ctrl('C'), awaitQuiet()) { !isUserIdPrompt(it.screen) }
+            ?: run {
+                rerunIfBall()
+                press(Keys.ctrl('C'), awaitQuiet()) { !isUserIdPrompt(it.screen) }
+            }
+        rerunIfBall() // 代號的第一個字可能被吃掉，跳到別人那裡
         if (after is Page.PressAnyKey) after = press(Keys.ENTER, after) { it !is Page.PressAnyKey }
         val found = after as? Page.UserList ?: throw UnexpectedScreenException("搜尋之後沒有回到使用者名單", after.screen)
         return found to (ScreenParser.userListHeads(found.screen) != before)
@@ -2654,7 +2913,8 @@ class Session(
         val cursor = ScreenParser.userListCursor(list.screen) ?: list.screen.cursorRow
         if (cursor == target) return list
         val move = if (target > cursor) Keys.DOWN.repeat(target - cursor) else Keys.UP.repeat(cursor - target)
-        return press(move, list) { it is Page.UserList && ScreenParser.userRow(it.screen, id) != null } as Page.UserList
+        return (press(move, list) { it is Page.UserList && ScreenParser.userRow(it.screen, id) != null } as Page.UserList)
+            .also { rerunIfBall() } // 少按一下就停在別人那列
     }
 
     /**
@@ -2783,11 +3043,13 @@ class Session(
      * App 走不到要去的頁面、使用者按了「放棄編輯」才叫（編輯器裡的字會不見，App 不自己決定）。不在編輯器就什麼都不做。
      * 之後停在哪（列表、信箱、任意鍵的訊息）由下一次走路自己處理。
      */
-    suspend fun abandonEditor(): Unit = navigate {
-        val prompt = when (val page = awaitQuiet()) {
+    suspend fun abandonEditor(): Unit = navigate { abandonEditor(awaitQuiet()) }
+
+    private suspend fun abandonEditor(page: Page) {
+        val prompt = when (page) {
             is Page.Editor -> press(Keys.ctrl('X'), page) { it is Page.SavePrompt }
             is Page.SavePrompt -> page
-            else -> return@navigate
+            else -> return
         }
         press("a" + Keys.ENTER, prompt) { it !is Page.SavePrompt && it !is Page.Editor && it !is Page.Unknown }
     }
@@ -2857,6 +3119,15 @@ class Session(
 
         /** 走到某一頁最多按幾次鍵（每次都要看到畫面變了、認得出來）。 */
         const val MAX_STEPS = 6
+
+        /** 一串鍵的第一個被水球吃掉時，整個操作最多從頭再做幾次（[navigate]）。 */
+        const val MAX_RERUNS = 2
+
+        /** 標題的輸入框前面的字（發文 `do_general`、改標題 `edit_title`）：後面可能有預填的。 */
+        const val TITLE_LABEL = "標題："
+
+        /** 回文、回信改標題的輸入框前面的字：後面預填「Re: 原標題」。 */
+        const val NEW_TITLE_LABEL = "新標題："
 
         /** 投票的輸入框最多幾個字（pttbbs `poll_choose` 的 `ans[4]`、`poll_vote_one` 的 `vote[4]`）。 */
         private const val VOTE_INPUT = 3

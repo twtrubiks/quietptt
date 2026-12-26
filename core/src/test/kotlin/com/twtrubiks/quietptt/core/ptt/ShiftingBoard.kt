@@ -55,6 +55,7 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
             press(key)
         }
         if (lagMs > 0) Thread.sleep(lagMs)
+        shown = screen()
         val bytes = FakePtt.render(screen()) + cursorMove()
         val cut = splitAt?.takeIf { synchronized || opened == null && prompt == null }
         if (cut == null) return sendRaw(bytes)
@@ -76,10 +77,16 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
             asked == "作者" -> { author = key.trim().ifEmpty { null }; prompt = null; cursor = listed.size }
             asked == "刪除" -> { if (key == "y\r") posts = posts - listed[cursor - 1]; prompt = null }
             asked == "標題" -> { retitle = key.removePrefix(Keys.ctrl('Y')).trim(); prompt = "確定" }
-            asked == "確定" -> { replace(listed[cursor - 1]) { it.copy(title = retitle) }; prompt = null }
+            asked == "確定" -> { if (key == "y\r") replace(listed[cursor - 1]) { it.copy(title = retitle) }; prompt = null }
             asked == "推文類型" -> prompt = "推文"
+            asked == "推文" && key == Keys.ctrl('Y') -> typed = ""
             asked == "推文" -> { typed += key; if (typed.endsWith("\r")) prompt = "推文確定" }
-            asked == "推文確定" -> { replace(post!!) { it.copy(pushes = it.pushes + typed.trim()) }; opened = null; prompt = null; typed = "" }
+            asked == "推文確定" -> {
+                if (key == "y\r") replace(post!!) { it.copy(pushes = it.pushes + typed.trim()) }
+                opened = null
+                prompt = null
+                typed = ""
+            }
             post != null -> when (key) {
                 Keys.LEFT -> opened = null
                 Keys.PAGE_DOWN -> page = (page + 1).coerceAtMost(post.pages)

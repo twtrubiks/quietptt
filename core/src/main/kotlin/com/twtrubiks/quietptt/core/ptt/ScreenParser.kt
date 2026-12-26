@@ -190,12 +190,27 @@ object ScreenParser {
         id.takeIf { it.isNotBlank() }?.let { Regex("""(?<![A-Za-z0-9])${Regex.escape(it.trim())}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE) }
 
     /**
-     * 最下面一列是不是別人丟來的水球（pttbbs `format_write_alert`：`outmsg` 在最下面一列畫亮黃字青底的「★代號」、接白字紫底的「 內容 」）：
-     * 第 0 欄是「★」、有底色（文章列表置底文的「★」不在第 0 欄，也沒有底色），後面是代號、一個空白、內容。不是就回 null。
+     * 畫面上別人丟來的水球（pttbbs `format_write_alert` → `outmsg`：亮黃字青底的「★代號」、接白字紫底的「 內容 」）。沒有就回 null；在哪一列看 [waterBallRow]。
      * **照原始碼寫的，沒有真機畫面**。
      */
-    fun waterBall(screen: Screen): WaterBall? {
-        val row = screen.rows - 1
+    fun waterBall(screen: Screen): WaterBall? = waterBallRow(screen)?.let { waterBallAt(screen, it) }
+
+    /**
+     * 水球在哪一列（pttbbs `outmsg` 畫在 `b_lines - msg_occupied`）：平常是最下面一列；
+     * 最下面一列開著輸入框的時候（推文內容、推文的「確定[y/N]:」、搜尋、跳號；`vtuikit.c` 的 `vgetstring` 開在那一列會把 `msg_occupied` 加一）是倒數第 2 列。
+     * 倒數第 2 列也可能是文章內文，所以多看兩件事：第 0 欄的底色是青色、最下面一列是輸入框（有字、第 0 欄沒有底色；進度列、說明列都有底色）。
+     */
+    internal fun waterBallRow(screen: Screen): Int? {
+        val bottom = screen.rows - 1
+        if (waterBallAt(screen, bottom) != null) return bottom
+        val first = screen.cells[bottom].firstOrNull() ?: return null
+        val asking = screen.lines[bottom].isNotBlank() && first.attr.bg == Attr.DEFAULT_BG && !first.attr.reverse
+        if (!asking || screen.cells[bottom - 1].first().attr.bg != CYAN) return null
+        return (bottom - 1).takeIf { waterBallAt(screen, it) != null }
+    }
+
+    /** 第 [row] 列是不是水球：第 0 欄是「★」、有底色（文章列表置底文的「★」不在第 0 欄，也沒有底色），後面是代號、一個空白、內容。 */
+    private fun waterBallAt(screen: Screen, row: Int): WaterBall? {
         val first = screen.cells[row].firstOrNull() ?: return null
         if (first.ch != '★' || (first.attr.bg == Attr.DEFAULT_BG && !first.attr.reverse)) return null
         val match = WATER_BALL.matchEntire(screen.lines[row].trimEnd()) ?: return null
@@ -203,11 +218,11 @@ object ScreenParser {
     }
 
     /**
-     * 最下面一列的水球是不是小主人丟給小天使的（pttbbs `angel_wmsg_color`：`MSGMODE_TOANGEL` 的「★代號」是亮白字青底，其他的是亮黃字青底）：
+     * 水球是不是小主人丟給小天使的（pttbbs `angel_wmsg_color`：`MSGMODE_TOANGEL` 的「★代號」是亮白字青底，其他的是亮黃字青底）：
      * 認第 0 欄「★」的前景是白色。不是水球回 false。**照原始碼寫的，沒有真機畫面**。
      */
     fun waterBallToAngel(screen: Screen): Boolean =
-        waterBall(screen) != null && screen.cells[screen.rows - 1].first().attr.let { it.fg == WHITE && !it.reverse }
+        waterBallRow(screen)?.let { row -> screen.cells[row].first().attr.let { it.fg == WHITE && !it.reverse } } ?: false
 
     /**
      * 標題列有沒有寫「你有新信件」（pttbbs `menu.c` 的 `redraw_title`：`ISNEWMAIL` 時把中間那格的字換成紅底閃爍的「你有新信件」，照原始碼寫的）。
@@ -739,6 +754,9 @@ object ScreenParser {
 
     /** ANSI 的白色（`37`）。 */
     private const val WHITE = 7
+
+    /** 青色的色碼（底色用）。 */
+    private const val CYAN = 6
 
     /** 水球那一列：「★代號 內容」（內容可以是空的）。 */
     private val WATER_BALL = Regex("""★(\S+)(?: (.*))?""")

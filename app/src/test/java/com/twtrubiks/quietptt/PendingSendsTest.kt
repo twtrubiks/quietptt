@@ -1,5 +1,12 @@
 package com.twtrubiks.quietptt
 
+import com.twtrubiks.quietptt.core.ptt.SessionClosedException
+import com.twtrubiks.quietptt.core.ptt.UnconfirmedException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -62,5 +69,29 @@ class PendingSendsTest {
         assertEquals(0, closed)
         pending.forget("article-Test-1")
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun aFailureWaitsUntilSomeoneLooks() = runBlocking {
+        val notices = Notices()
+        // 背景時失敗的先留著，回前景一次說完；說過的不再說
+        notices.add("推文失敗：連線已經中斷")
+        notices.add("刪除失敗：連線已經中斷")
+        val shown = mutableListOf<String>()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { notices.collect { shown += it } }
+        yield()
+        first.cancelAndJoin()
+        assertEquals(listOf("推文失敗：連線已經中斷", "刪除失敗：連線已經中斷"), shown)
+        val second = launch(start = CoroutineStart.UNDISPATCHED) { notices.collect { shown += it } }
+        notices.add("修改標題失敗：PTT 不讓改標題")
+        yield()
+        second.cancelAndJoin()
+        assertEquals(listOf("推文失敗：連線已經中斷", "刪除失敗：連線已經中斷", "修改標題失敗：PTT 不讓改標題"), shown)
+    }
+
+    @Test
+    fun anUnconfirmedOneIsNotCalledAFailure() {
+        assertEquals("推文失敗：連線已經中斷", failureText("推文", SessionClosedException()))
+        assertEquals("推文不確定有沒有成功（連線已經中斷），請重新整理看看", failureText("推文", UnconfirmedException(SessionClosedException())))
     }
 }

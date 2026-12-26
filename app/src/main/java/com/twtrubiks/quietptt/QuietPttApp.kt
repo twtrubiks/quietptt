@@ -16,9 +16,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +34,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.twtrubiks.quietptt.core.ptt.ArticleRef
 import com.twtrubiks.quietptt.core.ptt.ArticleSearch
 import com.twtrubiks.quietptt.core.ptt.ArticleSummary
@@ -272,6 +275,12 @@ fun QuietPttApp() {
     // 淡出那 0.3 秒狀態已經不是自動登入了，連線畫面照最後一次的帳號與步驟畫
     var lastAutoLogin by remember { mutableStateOf<AutoLoginProgress?>(null) }
     LaunchedEffect(autoLogin) { if (autoLogin != null) lastAutoLogin = autoLogin }
+    // 推文、改標題、刪文失敗了（[Notices]）：在前景才跳，背景斷線的等回來再說
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { container.notices.collect { context.toast(it, long = true) } }
+    }
 
     fun push(route: Route) {
         stack = stack + route

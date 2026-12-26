@@ -334,6 +334,7 @@ private const val DISABLED_ALPHA = 0.38f
 /**
  * 一個會改到 PTT 那邊的動作（加入最愛、推文、刪文…）：在 App 的 scope 裡跑（離開那一頁也要把 PTT 的流程走完，不能卡在半路），
  * [active] 進行中、[error] 失敗的原因、[done] 做完了（做完一次之後要再做就先 [reset]）。
+ * 推文、改標題、刪文的放在 [PendingSends]（[rememberPending]）：頁面重建也知道還在做、做好了。
  */
 @Stable
 class Action {
@@ -347,8 +348,11 @@ class Action {
     }
 }
 
-/** 在 [container] 的 scope 裡跑 [block]，結果記到 [action]；例外一律接住（那個 scope 沒有例外處理器，丟出去會閃退）。 */
-fun Action.launch(container: AppContainer, block: suspend () -> Unit) {
+/**
+ * 在 [container] 的 scope 裡跑 [block]，結果記到這個 [Action]；例外一律接住（那個 scope 沒有例外處理器，丟出去會閃退）。
+ * [what] 是做的什麼事（「推文」）：失敗就由整個 App 說（[Notices]），那時頁面在不在、App 在不在前景都看得到；沒給就是頁面自己看 [Action.error]。
+ */
+fun Action.launch(container: AppContainer, what: String? = null, block: suspend () -> Unit) {
     if (active) return
     active = true
     error = null
@@ -361,14 +365,15 @@ fun Action.launch(container: AppContainer, block: suspend () -> Unit) {
             throw e
         } catch (e: Exception) {
             error = e.message ?: e::class.simpleName
+            if (what != null) container.notices.add(failureText(what, e))
         } finally {
             active = false
         }
     }
 }
 
-/** 短訊息（BePTT 的「已將 X 加入我的最愛」這種）；從哪個執行緒叫都行。 */
-fun Context.toast(text: String) {
+/** 短訊息（BePTT 的「已將 X 加入我的最愛」這種）；從哪個執行緒叫都行。[long]：字比較多，留久一點。 */
+fun Context.toast(text: String, long: Boolean = false) {
     val app = applicationContext
-    Handler(Looper.getMainLooper()).post { Toast.makeText(app, text, Toast.LENGTH_SHORT).show() }
+    Handler(Looper.getMainLooper()).post { Toast.makeText(app, text, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
 }

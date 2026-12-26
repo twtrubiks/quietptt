@@ -161,6 +161,17 @@ class PostTest {
         assertEquals(null, imageUrl("https://example.com/page.html"))
     }
 
+    @Test
+    fun aBallRacingAnyKeyNeverPostsAWrongTitle() {
+        val all = connections.everyFrame({ gossiping() }, { it }) { post("Gossiping", NewPost(category = 0, title = "有沒有安靜的八卦", body = "安安", signature = '2')) }
+        for (one in all) {
+            val titles = one.ptt.received.filter { it.endsWith("八卦\r") }.map { it.removePrefix(Keys.ctrl('Y')).removePrefix("[問卦] ") }
+            assertTrue("$one", one.result.isSuccess)
+            assertEquals("$one", listOf("有沒有安靜的八卦\r"), titles)
+            assertEquals("$one", 1, one.ptt.received.count { it == "s\r" })
+        }
+    }
+
     /** 停在 Gossiping 列表的假 PTT：Ctrl-P 進表單、Enter 兩次取消；打了標題進編輯器，Ctrl-X 存檔、問簽名檔、回列表。 */
     private fun gossiping(canPost: Boolean = true, strangeAfterSave: Boolean = false, template: Boolean = false, refused: Boolean = false): FakePtt {
         var at = LIST

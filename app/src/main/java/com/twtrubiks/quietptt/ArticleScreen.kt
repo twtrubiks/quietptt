@@ -163,7 +163,11 @@ fun ArticleScreen(
     var text by remember(session, key) { mutableStateOf<ArticleText?>(null) }
     // 刪文途中頁面重建（轉螢幕、上面疊了終端畫面）也是同一份：刪好了照樣回看板。這時不去打開文章（可能已經不在了；刪不掉才開）
     val deleting = rememberPending { Action() }
-    val navigation = rememberNavigation(session, key, enabled = text != null || !deleting.active && !deleting.done) {
+    // 改標題也是。改好的那一列放在 [renamed]，頁面自己接（見下面 [changeTitle]）；接到之前不打開文章：照舊標題認不出這一篇
+    val editing = rememberPending("title") { Action() }
+    val renamed = rememberPending("renamed") { mutableStateOf<ArticleSummary?>(null) }
+    val waiting = deleting.active || deleting.done || editing.active || editing.done
+    val navigation = rememberNavigation(session, key, enabled = text != null || !waiting) {
         text = ArticleText.EMPTY + openArticle(board, article, search, row)
         // 打開就算讀過了：退回看板時那一列不用等 PTT 重列（終端可能停在別頁，等不到）
         row?.let { boardLists.saw(account, board, listOf(it.asRead())) }
@@ -183,9 +187,9 @@ fun ArticleScreen(
     // 推文的輸入列平常收著（BePTT 是按了「推文」才跳出來），按最下面的「推文」才展開；返回鍵先收起來
     var pushOpen by rememberSaveable(board, article) { mutableStateOf(false) }
     // PTT 說太長時告訴我們的這個板的上限（[PushTooLongException]）；沒說過照代號與推文的樣子估（[pushMaxBytes]）
-    var pushRoom by rememberSaveable(board, article) { mutableStateOf<Int?>(null) }
-    val pushing = remember(session, key) { Action() }
-    val editing = remember(session, key) { Action() }
+    var pushRoom by rememberPending("push_room") { mutableStateOf<Int?>(null) }
+    // 推文途中頁面重建（轉螢幕、上面疊了別頁）也是同一份：還在送就不能再按一次，推好了照樣清掉輸入的字
+    val pushing = rememberPending("push") { Action() }
     val sharing = remember(session, key) { Action() }
     val copying = remember(session, key) { Action() }
     var titleOpen by rememberSaveable { mutableStateOf(false) }
@@ -347,19 +351,26 @@ fun ArticleScreen(
         val problem = pushProblem(pushText, pushLimit)
         if (problem != null || pushing.active) return
         val content = pushText.trim()
-        pushing.launch(context.container) {
+        pushing.launch(context.container, "推文") {
             try {
                 session.push(board, article, pushType, content, search, row)
             } catch (e: PushTooLongException) {
                 pushRoom = e.maxBytes
                 throw e
             }
+        }
+    }
+    LaunchedEffect(pushing) {
+        snapshotFlow { pushing.done && !pushing.active }.collect { pushed ->
+            if (!pushed) return@collect
+            pushing.reset()
             pushText = ""
             pushOpen = false
+            // 重建的頁面正在重新打開文章，等它開好
+            snapshotFlow { text }.first { it != null }
             reload(toEnd = true)
         }
     }
-    LaunchedEffect(pushing.error) { pushing.error?.let { context.toast("推文失敗：$it") } }
     BackHandler(enabled = pushOpen && !pushing.active) { pushOpen = false }
 
     /**
@@ -432,34 +443,35 @@ fun ArticleScreen(
 
     fun changeTitle(newTitle: String) {
         val index = (article as? ArticleRef.Numbered)?.index ?: return
-        editing.launch(context.container) {
+        editing.launch(context.container, "修改標題") {
             val old = row
             val list = session.editTitle(board, index, newTitle, search, old)
             context.toast("標題改好了")
             // 照列表上改好的那一列（列表太窄會切掉後面）
-            list.atCursor?.takeIf { it.author == old?.author && it.date == old.date }?.let {
+            renamed.value = list.atCursor?.takeIf { it.author == old?.author && it.date == old.date }
+        }
+    }
+    LaunchedEffect(editing) {
+        snapshotFlow { editing.done && !editing.active }.collect { changed ->
+            if (!changed) return@collect
+            renamed.value?.let {
                 row = it
-                withContext(Dispatchers.Main) { onRenamed(it) }
+                onRenamed(it)
             }
+            renamed.value = null
+            editing.reset()
             reload()
         }
     }
-    LaunchedEffect(editing.error) { editing.error?.let { context.toast("修改標題失敗：$it") } }
 
     fun delete() {
         val index = (article as? ArticleRef.Numbered)?.index ?: return
-        deleting.launch(context.container) {
+        deleting.launch(context.container, "刪除") {
             session.deleteArticle(board, index, search, row)
             context.toast("文章刪掉了")
         }
     }
     LaunchedEffect(deleting.done) { if (deleting.done) onBack() }
-    LaunchedEffect(deleting.error) {
-        deleting.error?.let {
-            context.toast("刪除失敗：$it")
-            deleting.error = null // 說過了：頁面重建不再說一次
-        }
-    }
     // 刪文途中不給返回（返回會叫看板頁去按左鍵，跟刪文的提示打架）；左上角的返回也收掉
     LeaveGuard(busy = deleting.active, unsaved = false) {}
 

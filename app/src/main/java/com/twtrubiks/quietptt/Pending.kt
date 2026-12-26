@@ -7,6 +7,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import com.twtrubiks.quietptt.core.ptt.UnconfirmedException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * 發文、回文、寫信送出去的那一次：在送（[active]）、送好了（[done]）、出錯（[error]；[unconfirmed]：已經存檔了才出錯，可能送出去了，不給重試）。
@@ -20,7 +23,7 @@ class Sending {
 }
 
 /**
- * 每一頁送出去的事（發文、回文、寫信、編輯文章、在文章頁刪文）送到哪了，與文章頁的 AI 摘要（[SummaryJob]），
+ * 每一頁送出去的事（發文、回文、寫信、編輯文章、推文、改標題、刪文）送到哪了，與文章頁的 AI 摘要（[SummaryJob]），
  * 照那一頁的 [Route.key] 存一份（一頁不只一件就各取一個名字），放在 [AppContainer.pending]：
  * 跟著那一頁在 stack 上的時間活（[QuietPttApp] 把那一頁拿掉時 [forget]），不跟著畫面。
  *
@@ -42,6 +45,29 @@ class PendingSends {
      */
     fun forget(routeKey: String) {
         byRoute.remove(routeKey)?.values?.forEach { (it as? AutoCloseable)?.close() }
+    }
+}
+
+/** [what]（「推文」「修改標題」「刪除」）沒做成的說法。最後確認送出去之後才出錯的（[UnconfirmedException]）不說失敗：可能已經做成了。 */
+fun failureText(what: String, e: Exception): String =
+    if (e is UnconfirmedException) "$what${e.message}" else "${what}失敗：${e.message ?: e::class.simpleName}"
+
+/**
+ * 還沒讓使用者看到的失敗訊息（推文、改標題、刪文），[QuietPttApp] 在前景時一則一則跳出來。
+ * 放在 [AppContainer]、不放在頁面：送出途中轉螢幕、退到背景被斷線、離開那一頁，失敗了照樣說得到。從哪個執行緒叫都行。
+ */
+class Notices {
+    private val waiting = MutableStateFlow(emptyList<String>())
+
+    fun add(text: String) = waiting.update { it + text }
+
+    /** 有訊息就 [show]，說過的不再說；一直等，取消才停。 */
+    suspend fun collect(show: (String) -> Unit) {
+        waiting.collect { texts ->
+            if (texts.isEmpty()) return@collect
+            texts.forEach(show)
+            waiting.update { it.drop(texts.size) }
+        }
     }
 }
 

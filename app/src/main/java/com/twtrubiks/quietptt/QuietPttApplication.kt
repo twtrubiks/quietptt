@@ -100,8 +100,11 @@ class AppContainer(context: Context) {
     /** 回文的草稿（一篇文章一份），跟發文的草稿同一份 SharedPreferences。第一次開回文頁才讀。 */
     val replyDrafts by lazy { ReplyDrafts(context.getSharedPreferences("drafts", Context.MODE_PRIVATE)) }
 
-    /** 發文、回文、寫信、編輯文章、刪文送到哪了與文章的 AI 摘要，跟著那一頁、只在記憶體（[PendingSends]：頁面重建也接得上）。 */
+    /** 發文、回文、寫信、編輯文章、推文、改標題、刪文送到哪了與文章的 AI 摘要，跟著那一頁、只在記憶體（[PendingSends]：頁面重建也接得上）。 */
     val pending = PendingSends()
+
+    /** 推文、改標題、刪文沒做成的訊息，[QuietPttApp] 在前景時跳出來。 */
+    val notices = Notices()
 
     /** 看板上次列過的文章，只在記憶體（再進同一個板先列這份，見 [BoardScreen]）。第一次進板才建。 */
     val boardLists by lazy { BoardLists() }

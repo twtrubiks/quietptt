@@ -7,6 +7,9 @@
 - `core/src/test/`：`Big5UaoTest`、`TerminalTest`（跳脫序列、全形字、夾在字中間的顏色、捲動、同步輸出）、`ScreenParserTest`（吃 fixture）
 - `core/src/test/.../transport/FakePtt`：用 `mockwebserver3` 開的假 ws.ptt.cc。連上送第一個畫面，之後照收到的 frame 換畫面（畫面是 fixture 文字，
   送出前用 CUP 一列一列定位、編成 Big5-UAO）。`received` 記下 App 送的每一個 frame（`Session.send` 一次一個 frame）
+  - 輸入框照 pttbbs `vgetstring` 打一個字畫一個字、收到 Enter 才算數：`Session` 打完字會先看畫面對不對、再按 Enter，所以一次打的字與它的 Enter 在 `received` 裡記成一筆
+    （`frames` 才是真的收到幾個 frame）。推文的輸入框與 Ctrl-R 的訊息視窗由各個測試的腳本自己回顯
+  - `ballBeforeFrame(n)`：水球搶在 App 接下來送的第 n 個 frame 之前到，那個 frame 的第一個鍵被拿去收水球；`hangUpAtFrame(n)`：第 n 個 frame 生效了，還沒回畫面就斷線
   - 連假 PTT 一律用 `core/src/test/.../ptt/FakeConnections`（每個測試類別一個，`@After` 叫 `close()`）：`connect` 連上之後**等到第一個畫面**才回來。
     假 PTT 是連上之後才送第一個畫面，JVM 剛起來時可能晚超過 `QUIET_MS`；不等的話，測試接著叫的 `goToFavorites` 之類會把還沒畫的空白畫面當成畫完了
   - `WebSocketTransportTest`：Origin、binary frame 進出、一個字拆在兩個 frame、對方關掉時 `read` 回 null
@@ -17,6 +20,9 @@
     確定 Session 不會拿按鍵之前的畫面當答案
   - `ListShiftTest`：對著會位移的假看板（`ShiftingBoard`）：別人刪文、搜尋結果重算、回應分兩段到、鍵還沒回應就被取消、在終端畫面換了別篇，
     開文章、推文、刪文都不落到別篇
+  - `WaterBallRaceTest`：推文、刪文、改標題、搜尋、開文章時，水球搶在每一個 frame 之前各到一次（`Races.kt` 的 `everyFrame`：先沒有水球跑一次數有幾個 frame，
+    再一個 frame 一條連線平行跑）：做出來的要跟沒有水球時一樣，不然就要丟例外而且 PTT 上什麼都沒變。發文、回文、寄信、我的最愛、丟水球的在各自的測試類別裡（`aBallRacingAnyKey…`）
+  - `LostConnectionTest`：推文、改標題、刪文在每一個 frame 之後斷線：PTT 已經做下去的要丟 `UnconfirmedException`（不確定），還沒做的才是單純的斷線
   - `ArticleReplayTest`：重播真機錄影（`recordings/article-pages.txt`），每頁認得出來、網址的 OSC 8 不變亂碼、接起來是整篇
   - `LongLineTest`：有太長的行（被 PTT 折成好幾列）的文章一行都不漏、不重複：一頁一頁讀、先到底再補中間、讀完又從中間任何一行重讀一頁、複製全文，
     3000 篇亂數排的文章，跟結尾有折行時「第 y/y 頁」還沒到底；好幾行都寫滿時挑對折的那行、結尾有空行。對著照 pttbbs `pmore.c` 寫的假閱讀器（`Pmore`：折行、行號、頁數、
@@ -31,7 +37,8 @@
   - `FakeEditor`：照 pttbbs `edit.c` 寫的假編輯器（游標、插入、刪行、一行滿 511 byte 怎麼切），`ActionsTest`（編輯文章、推文下面的回應）、
     `ReplyPostTest`、`MailWriteTest` 共用：打一段 312 個中文字的，下面的推文、「※ 引述」都要完整
 - `app/src/test/`：`CleanManifestTest`（守門）、`ArticleListTest`（點哪一列送哪篇）、`MailFormTest`（寫信頁：收件人、標題長度、回信的預設標題、離開前問不問）、
-  `ReplyPostFormTest`（回文頁：預填的標題、改過的標題長度、內文不能空）
+  `ReplyPostFormTest`（回文頁：預填的標題、改過的標題長度、內文不能空）、
+  `PendingSendsTest`（送到一半頁面重建是同一份；失敗訊息等有人看才說、說過不再說，不確定的不說失敗）
 - SSH 那邊只能在真機或 CI 測
 
 ## 畫面 fixture 與錄影（`core/src/test/resources/screens/`、`recordings/`）

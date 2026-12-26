@@ -217,6 +217,18 @@ class ReplyPostTest {
         }
     }
 
+    @Test
+    fun aBallRacingAnyKeyNeverRepliesWithAWrongTitle() {
+        val all = connections.everyFrame({ mobileComm() }, { it }) {
+            replyPost("MobileComm", 153897, ORIGINAL, PostReply("推一個", title = "Re: 改個標題", quote = false))
+        }
+        for (one in all) {
+            assertTrue("$one", one.result.isSuccess)
+            assertEquals("$one", listOf(Keys.ctrl('Y') + "Re: 改個標題\r"), one.ptt.received.filter { it.endsWith("標題\r") })
+            assertEquals("$one", 1, one.ptt.received.count { it == "s\r" })
+        }
+    }
+
     /**
      * 停在 MobileComm 列表（游標在 153909）的假 PTT：打序號移游標，`y` 之後是 [onY]（預設「回應至 (F)看板 …」），
      * f → 回文表單 → 採用原標題／新標題 → 引用原文 → 編輯器 → Ctrl-X、s → 簽名檔 → 「順利貼出佈告」任意鍵 → 列表。
