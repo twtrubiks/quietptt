@@ -22,10 +22,10 @@ private fun ctrl(letter: Char) = (letter - '@').toChar().toString()
 
 /**
  * [GestureTest] 用的假 PTT：有狀態、不連網路，照 pttbbs 的流程一步一步問（登入、我的最愛、查詢網友、Test 板、讀文、推文、
- * 發文、回文、編輯、刪文、信箱列表、寄信）。底圖是 core 的畫面 fixture，文章與信是自編的。只做測試走得到的那幾頁。
+ * 發文、回文、編輯、改標題、刪文、信箱列表、寄信）。底圖是 core 的畫面 fixture，文章與信是自編的。只做測試走得到的那幾頁。
  */
 class MiniPtt(private val account: String) {
-    class Entry(val author: String, val title: String, @Volatile var file: List<String>)
+    class Entry(val author: String, @Volatile var title: String, @Volatile var file: List<String>)
 
     /** Test 板上的文章，最後一篇是自己的（[MINE]）。 */
     val posts = CopyOnWriteArrayList<Entry>().apply {
@@ -37,6 +37,10 @@ class MiniPtt(private val account: String) {
     /** 每一張畫面慢多久才送到（毫秒）：拖長「送出途中」，讓測試有時間在途中做手勢。 */
     @Volatile
     var delayMs = 0L
+
+    /** 不給推文、改標題、刪文，說這一句、等任意鍵；null 就給做。 */
+    @Volatile
+    var refusal: String? = null
 
     fun connect(): Transport = Line()
 
@@ -133,6 +137,14 @@ class MiniPtt(private val account: String) {
         private fun anyKey() {
             show(23, " ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ 請按任意鍵繼續 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄")
             key()
+        }
+
+        /** 不給做（[refusal]）：最下面一列說原因、等任意鍵（`vmsg`），回 true。 */
+        private fun refused(): Boolean {
+            val reason = refusal ?: return false
+            show(23, pad(" ◆ $reason", 62) + "[按任意鍵繼續]")
+            key()
+            return true
         }
 
         /** 按上下、Home、End、PgUp、PgDn 之後的游標；不是這些鍵就不動。 */
@@ -254,6 +266,7 @@ class MiniPtt(private val account: String) {
                     k == "E" && post.author == account -> edit(post.file)?.let {
                         post.file = it + "※ 編輯: $account (192.0.2.1 臺灣), 01/01/2026 10:01:00"
                     }
+                    k == "T" && post.author == account -> retitle(post)
                     k == "d" && post.author == account -> delete(post, at)
                     else -> at = moved(at, posts.size, k)
                 }
@@ -293,7 +306,16 @@ class MiniPtt(private val account: String) {
             }
         }
 
+        /** 改標題只改列表上的，文章裡「標題」那一行不動（`edit_title`）。 */
+        private fun retitle(post: Entry) {
+            if (refused()) return
+            val title = ask(22, "標題：", post.title)?.trim().orEmpty()
+            if (title.isEmpty() || title == post.title) return
+            if (ask(22, "確定(Y/N)?[n] ")?.lowercase() == "y") post.title = title
+        }
+
         private fun push(post: Entry) {
+            if (refused()) return
             val type = if (post.author == account) {
                 "→"
             } else {
@@ -311,6 +333,7 @@ class MiniPtt(private val account: String) {
         }
 
         private fun delete(post: Entry, at: Int) {
+            if (refused()) return
             clear()
             rows[0] = " 刪除文章  Test"
             rows[2] = "    ${at + 1}  1/01 ${post.author}  ${post.title}"

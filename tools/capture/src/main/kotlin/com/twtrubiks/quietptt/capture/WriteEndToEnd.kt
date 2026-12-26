@@ -13,6 +13,7 @@ import com.twtrubiks.quietptt.core.ptt.PushType
 import com.twtrubiks.quietptt.core.ptt.pushAnchors
 import com.twtrubiks.quietptt.core.ptt.ScreenParser
 import com.twtrubiks.quietptt.core.ptt.Session
+import com.twtrubiks.quietptt.core.ptt.currentTitle
 import com.twtrubiks.quietptt.core.ptt.editableBody
 import com.twtrubiks.quietptt.core.ptt.header
 import com.twtrubiks.quietptt.core.ptt.items
@@ -231,6 +232,10 @@ suspend fun writeEndToEnd() {
         // 編輯內文
         mine(row.index!!)
         val before = step("編輯前讀一次") { readAll(ref) } ?: return
+        // PTT 只改列表，文章裡「標題」那一行還是發文時的：App 顯示的要是新的
+        val current = mine(row.index!!).currentTitle(before.header?.title)?.text
+        say("  文章裡的標題「${before.header?.title}」，App 顯示「$current」")
+        check(current == newTitle) { "App 顯示的不是改過的標題" }
         val newBody = "改過的內文 $stamp\n第二行也改了"
         // 推文下面插一則回應（只有自己推的那一則）
         val replyText = "回應推文 $stamp"

@@ -177,13 +177,14 @@ Windows 用 `gradlew.bat` 與 `tools\capture\build\install\capture\bin\capture.b
 
 - `DeviceTest`：只有真機才測得到的事，現在是 AndroidKeyStore 加解密帳密、文章裡的動圖（`ImageDecoder` 解得開、會換格、畫的時候放大到滿；模擬器是 Android 9，走寫暫存檔那條路）
 - `GestureTest`：離開打字的頁（編輯、發文、回文、寫信）與刪文途中的文章頁，用真的觸控：橫著滑、返回鍵、轉螢幕。
-  打了字要走要先問、送出途中不離開、PTT 上剛好做一次；另外測推文途中轉螢幕。
+  打了字要走要先問、送出途中不離開、PTT 上剛好做一次；另外測推文途中轉螢幕、改標題之後文章頁是新的標題，
+  與推文、改標題、刪文 PTT 不給做時（`MiniPtt.refusal`）跳出的 toast（不在 App 的視窗裡，等系統送的無障礙事件）。
   App 接 `MiniPtt`（有狀態的假 PTT，不連網路，底圖用 core 的畫面 fixture），用反射換掉 `Connection` 建立連線的函式；
   送出途中用 `MiniPtt.delayMs` 拖長。結果在 `gesture-test.txt`，沒過的會多一張 `screenshots/failed-測試名.png` 與 `gesture-logcat.txt`
 - `DemoRecordingTest`：展示流程，用 UiAutomator 操作（真實時間、動畫會播）。不要用 Compose test rule、不要用 `ActivityScenario`，
   找元件用 `UiTest.waitFor` 每 0.1 秒輪詢。元件找到之後畫面又重組了，按之前要重新找一次。
   用 `By.text(...)`，要用 testTag 時用 `res("tag")`（root 已開 `testTagsAsResourceId`）。
-  對話框（`AlertDialog`、`ModalBottomSheet`）是另一個視窗，吃不到 root 那個設定：裡面的元件要用 `res(...)` 找，對話框的 `modifier` 加 `DialogTestTags`（設定頁的對話框都加了）。
+  對話框（`AlertDialog`、`ModalBottomSheet`）是另一個視窗，吃不到 root 那個設定：裡面的元件要用 `res(...)` 找，對話框的 `modifier` 加 `DialogTestTags`（設定頁的對話框、「修改標題」加了）。
   每個操作之間停 1～1.5 秒；全長控制在 150 秒內（`screenrecord` 上限 180 秒）
 - release 冒煙測試沒有測試 APK，靠 `uiautomator dump` 找 `login_button`
 

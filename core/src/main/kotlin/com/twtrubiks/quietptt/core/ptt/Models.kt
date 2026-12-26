@@ -1,6 +1,7 @@
 package com.twtrubiks.quietptt.core.ptt
 
 import com.twtrubiks.quietptt.core.terminal.Attr
+import com.twtrubiks.quietptt.core.terminal.Big5Uao
 import com.twtrubiks.quietptt.core.terminal.ColorSpan
 import java.util.TreeMap
 import kotlin.math.abs
@@ -71,9 +72,15 @@ data class ArticleSummary(
     /**
      * 標題拿掉列表上的回文、轉錄記號（pttbbs `readdoent`：回文「R: 」、轉錄「轉 」、鎖文「鎖 」、連署「ˇ 」；一般文章的「□」解析時就拿掉了）：
      * 剩下的是 pttbbs `subject()` 去掉「Re: 」「Fw: 」的那段，原文跟回文都有。看板長按「尋找同標題文章」拿它搜標題（PTT 的標題搜尋是找子字串）。
-     * 列表太窄被切掉的標題也還是完整標題的一段，一樣搜得到。
+     * 列表太窄被切掉的（[cut]）也還是完整標題的一段，一樣搜得到（最後的「…」不算）。
      */
-    val subject: String get() = title.replaceFirst(SUBJECT_MARK, "").trim()
+    val subject: String get() = title.replaceFirst(SUBJECT_MARK, "").trim().let { if (cut) it.removeSuffix("…").trim() else it }
+
+    /**
+     * 列表放不下、被 PTT 切掉的標題：看到的只有前面一段。發文的標題最多 45 欄，放得下；回文的新標題、改過的標題可以到 63 欄。
+     * 認最後的「…」（切掉的一定會補，**真機**）與長度（[CUT_COLUMNS]，短標題自己用「…」結尾的不算）。
+     */
+    val cut: Boolean get() = title.endsWith("…") && Big5Uao.encode(title.replaceFirst(SUBJECT_MARK, "")).size >= CUT_COLUMNS
 
     /**
      * 讀過之後 PTT 會怎麼列這一篇（pttbbs `readdoent`）：未讀「+」、讀過又有更新「~」變空白，
@@ -91,6 +98,45 @@ data class ArticleSummary(
 
 /** 列表上標題前面的記號（[ArticleSummary.subject]）。後面一定接空白：「轉職…」這種標題不是轉錄。 */
 private val SUBJECT_MARK = Regex("""^(R:|轉|鎖|ˇ)\s+""")
+
+/**
+ * 被切掉的標題（不含前面的「□ 」，含最後的「…」）至少佔幾欄：列表放得下 46 欄（pttbbs `bbs_coldefs`），放不下就留 44 欄再補「…」（`vs_col_render`），
+ * 切在中文字中間少一欄（**真機**：46 欄的完整，47 欄的剩 43 欄加「…」，63 欄的剩 44 欄加「…」）。
+ */
+private const val CUT_COLUMNS = 45
+
+/** 文章現在的標題（[currentTitle]）。[cut]：完整的不知道，[text] 是列表上看得到的那段，後面還有。 */
+data class CurrentTitle(val text: String, val cut: Boolean = false) {
+    /** 給人看的：後面還有的補「…」。 */
+    val shown: String get() = if (cut) "$text…" else text
+}
+
+/**
+ * 列表上這一列的文章現在的標題。改標題只改列表（pttbbs `edit_title` 只動 `.DIR`），文章裡「標題」那一行還是發文時的（**真機**），
+ * 所以標頭的標題不一定是現在的。[known] 是知道的完整標題（剛在 App 改的、標頭的），拿第一個跟這一列對得上的；
+ * 都對不上就是改過，用這一列的，前面的「R: 」「轉 」換回「Re: 」「Fw: 」。沒有這一列、文章被刪了就拿第一個知道的。
+ */
+fun ArticleSummary?.currentTitle(vararg known: String?): CurrentTitle? {
+    val titles = known.filterNotNull()
+    if (this == null || deleted) return titles.firstOrNull()?.let { CurrentTitle(it) }
+    titles.firstOrNull(::isTitled)?.let { return CurrentTitle(it) }
+    val mark = when (SUBJECT_MARK.find(title)?.groupValues?.get(1)) {
+        "R:" -> "Re: "
+        "轉" -> "Fw: "
+        else -> ""
+    }
+    return CurrentTitle(mark + subject, cut)
+}
+
+/** 完整的標題 [whole] 在列表上是不是這一列這樣：不含前面的記號要一樣，列表切掉的（[ArticleSummary.cut]）開頭一樣就算。空白不比。 */
+private fun ArticleSummary.isTitled(whole: String): Boolean {
+    fun plain(text: String) = text.replace(TITLE_MARKS, "").filterNot { it.isWhitespace() }
+    val listed = plain(subject)
+    return if (cut) plain(whole).startsWith(listed) else plain(whole) == listed
+}
+
+/** 標題開頭的回文、轉錄記號，可能疊好幾個，大小寫都有（pttbbs `subject()`，「[轉錄]」是舊的轉錄文）。 */
+private val TITLE_MARKS = Regex("""^((Re:|Fw:|\[轉錄])\s*)+""", RegexOption.IGNORE_CASE)
 
 /**
  * 把另一頁的文章 [more] 併進目前列出來的這些：照序號排、同一個序號用 [more] 的（推文數比較新），

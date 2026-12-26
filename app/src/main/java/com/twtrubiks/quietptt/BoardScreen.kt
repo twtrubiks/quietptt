@@ -88,6 +88,7 @@ import com.twtrubiks.quietptt.core.ptt.Page
 import com.twtrubiks.quietptt.core.ptt.SearchKind
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.connectsWith
+import com.twtrubiks.quietptt.core.ptt.currentTitle
 import com.twtrubiks.quietptt.core.ptt.isSameArticle
 import com.twtrubiks.quietptt.core.ptt.updatedWith
 import com.twtrubiks.quietptt.core.ptt.withStateOf
@@ -465,8 +466,8 @@ fun BoardScreen(
     }
     titleFor?.let { article ->
         TitleDialog(
-            current = article.title,
-            hint = "預填的是列表上的標題，太長的會被切掉；分類要自己打，例如「[問題] 標題」",
+            current = article.currentTitle()?.text.orEmpty(),
+            hint = LISTED_TITLE_HINT,
             onDismiss = { titleFor = null },
             onConfirm = {
                 titleFor = null
@@ -527,7 +528,7 @@ fun sameTitle(article: ArticleSummary): ArticleSearch? =
     ArticleSearch(SearchKind.TITLE, article.subject).takeIf { searchProblem(it.kind, it.query) == null }
 
 /**
- * 文章頁「⋮」的「尋找同標題文章」：標頭的標題 [title]（完整的，列表上的可能被切掉）拿掉開頭的「Re: 」「Fw: 」再搜，
+ * 文章頁「⋮」的「尋找同標題文章」：現在的標題 [title]（[currentTitle]，改過的標頭上還是舊的）拿掉開頭的「Re: 」「Fw: 」再搜，
  * 跟 [ArticleSummary.subject] 一樣原文跟回文都找得到。拿掉之後是空的就是 null。
  */
 fun sameTitle(title: String): ArticleSearch? =

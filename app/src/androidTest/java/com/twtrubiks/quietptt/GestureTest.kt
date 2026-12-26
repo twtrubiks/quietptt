@@ -2,6 +2,7 @@ package com.twtrubiks.quietptt
 
 import android.content.Context
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -16,11 +17,13 @@ import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.junit.runners.model.Statement
+import java.util.concurrent.TimeoutException
 
 /**
  * 離開打字的頁（編輯、發文、回文、寫信）與刪文途中的文章頁，用真的觸控：手指橫著滑過畫面、系統返回鍵、轉螢幕。
  * - 打了字要走：先問；取消就留在這一頁、字還在；答要離開才走
  * - 送出、存檔、刪除途中：滑、按返回都不離開，做完才自己回上一頁，PTT 上剛好做一次
+ * - 推文、改標題、刪文 PTT 不給做：跳出原因、留在文章頁；改標題改好了，文章頁換成新的標題
  *
  * 接的是 [MiniPtt]（不連網路、假帳號）；途中用 [MiniPtt.delayMs] 拖長。
  */
@@ -199,6 +202,82 @@ class GestureTest : UiTest() {
         assertEquals("剛好推一次", 1, post.file.count { "轉螢幕的推文" in it })
     }
 
+    // ---- 改標題；PTT 不給做
+
+    /** PTT 只改列表，文章裡「標題」那一行還是舊的：文章頁、再開一次對話框都要是新的。 */
+    @Test
+    fun newTitleShowsOnTheArticle() {
+        openArticle(MiniPtt.MINE)
+        openMenu("修改標題")
+        type("title_field", "[測試] 改過的標題")
+        hideKeyboard() // 對話框的按鈕在鍵盤下面
+        toastAfter("標題改好了") { answer("修改標題", "修改") }
+        waitFor(By.text("[測試] 改過的標題"))
+        assertEquals("[測試] 改過的標題", ptt.posts.last().title)
+        assertTrue("文章裡那一行 PTT 不改", ptt.posts.last().file.any { it == "標題: [測試] ${MiniPtt.MINE}" })
+        pause(500)
+        screenshot("gesture-title-changed")
+        openMenu("修改標題")
+        assertEquals("預填現在的標題", "[測試] 改過的標題", typedIn("title_field"))
+    }
+
+    @Test
+    fun refusedPushSaysWhy() {
+        openArticle("第 5 篇文章")
+        tap(res("push_button"))
+        type("push_text", "推不上去的推文")
+        refusing { toastAfter("推文失敗：$REFUSAL", picture = "gesture-push-refused") { tap(res("push_send")) } }
+        waitUntil("推文列還在、字還在") { "推不上去的推文" in typedIn("push_text") }
+        assertTrue(ptt.posts.none { post -> post.file.any { "推不上去的推文" in it } })
+    }
+
+    @Test
+    fun refusedTitleSaysWhy() {
+        openArticle(MiniPtt.MINE)
+        openMenu("修改標題")
+        type("title_field", "[測試] 改不成的標題")
+        hideKeyboard()
+        refusing { toastAfter("修改標題失敗：$REFUSAL") { answer("修改標題", "修改") } }
+        assertTrue(device.hasObject(ARTICLE_PAGE))
+        waitFor(By.textContains(MiniPtt.MINE))
+        assertTrue(ptt.posts.none { "改不成的標題" in it.title })
+    }
+
+    @Test
+    fun refusedDeleteSaysWhy() {
+        openArticle(MiniPtt.MINE)
+        openMenu("刪除文章")
+        refusing { toastAfter("刪除失敗：$REFUSAL") { answer("確定要刪除文章?", "刪除") } }
+        waitFor(ARTICLE_PAGE)
+        assertEquals("一篇都沒少", 6, ptt.posts.size)
+    }
+
+    private fun refusing(block: () -> Unit) {
+        ptt.refusal = REFUSAL
+        block()
+        ptt.refusal = null
+    }
+
+    /** 做 [action]，等 [text] 的 toast 跳出來（toast 不在 App 的視窗裡，UiAutomator 找不到，看系統送的無障礙事件）。 */
+    private fun toastAfter(text: String, picture: String? = null, action: () -> Unit) {
+        val seen = mutableListOf<String>()
+        try {
+            instrumentation.uiAutomation.executeAndWaitForEvent(
+                action,
+                { event ->
+                    event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && event.text.joinToString("").also { seen += it } == text
+                },
+                20_000,
+            )
+        } catch (e: TimeoutException) {
+            throw AssertionError("沒有跳出「$text」，跳過的：$seen", e)
+        }
+        if (picture != null) {
+            pause(300)
+            screenshot(picture)
+        }
+    }
+
     // ---- 手勢
 
     private val waysOut = listOf<Pair<String, () -> Unit>>(
@@ -331,6 +410,9 @@ class GestureTest : UiTest() {
 
     private companion object {
         const val ACCOUNT = "tester"
+
+        /** PTT 不給做的時候說的話。 */
+        const val REFUSAL = "本板目前不開放"
 
         /** 送出途中每張畫面慢多久；送一次至少四、五張，夠做完一輪手勢。 */
         const val SLOW_MS = 2_500L

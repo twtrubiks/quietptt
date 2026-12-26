@@ -90,6 +90,7 @@ import com.twtrubiks.quietptt.core.ptt.pushMaxBytes
 import com.twtrubiks.quietptt.core.ptt.pushesAligned
 import com.twtrubiks.quietptt.core.ptt.Session
 import com.twtrubiks.quietptt.core.ptt.articleUrl
+import com.twtrubiks.quietptt.core.ptt.currentTitle
 import com.twtrubiks.quietptt.core.ptt.findUrls
 import com.twtrubiks.quietptt.core.ptt.header
 import com.twtrubiks.quietptt.core.ptt.imageUrl
@@ -111,7 +112,8 @@ import kotlinx.coroutines.Dispatchers
  * 往下捲到離最後一列 [PREFETCH_ROWS] 則以內就叫 [Session.articlePage] 讀下一頁（PgDn），用 [ArticleText] 照行號接起來，讀到最後一頁為止。
  * 只在捲到附近時才讀，沒看的頁不抓。返回時看板頁會叫 `showBoard`，由它按左鍵退回列表。
  *
- * - 最上面是標題卡（[ArticleText.header]：標題、作者、看板、時間），標頭那三列與分隔線不再當本文印出來
+ * - 最上面是標題卡（[ArticleText.header]：標題、作者、看板、時間），標頭那三列與分隔線不再當本文印出來。標題改過的文章，標頭那行還是舊的，
+ *   所以這一頁的標題（標題卡、選單、分享、回文、改標題的預填）都拿現在的（[currentTitle]）
  * - 本文一列一個 `Text`，用一般字型自動換行（BePTT 全用一般字型）；看起來是 ASCII 圖或表格的列（`ArticleItem.Line.art`）維持等寬、不換行，
  *   橫向一起捲。簽名檔「※ 發信站」那幾列縮小變淡。網址可點（交給外部瀏覽器）；是圖片的網址（[imageUrl]，含 imgur）下面多一顆
  *   「開啟圖片」（BePTT 的按鈕），按了才抓、在原地展開（[InlineImage]），不自動載
@@ -129,10 +131,10 @@ import kotlinx.coroutines.Dispatchers
  *   （[SummaryJob]、[SummaryPage]），做完可以接著問這篇文章或摘要；摘要與問答只留在記憶體，離開文章就丟
  * - 「⋮」前四項跟看板長按的選單一樣：「查詢作者資料」（[UserInfoDialog]，查標頭的作者代號）、「查詢文章資訊」（[ArticleInfoDialog]：
  *   按左鍵退回列表按 `Q`，之後往下讀自己走回文章）、「尋找同作者文章」「尋找同標題文章」（[sameAuthor]、[sameTitle]：
- *   用標頭的作者、標題搜（[onSearch]），文章這層換成搜尋結果；這篇就是從同一個搜尋的結果點進來的話不能按）。
+ *   用標頭的作者、現在的標題搜（[onSearch]），文章這層換成搜尋結果；這篇就是從同一個搜尋的結果點進來的話不能按）。
  *   再來「寄信給作者」（[onMail]）：開寫信頁，收件人填好作者、標題填「Re: 文章標題」（[replyTitle]），不引用文章。
  *   「文章字級」挑字級（[ArticleTextSize]，設定裡也能改）：標題卡、本文、推文的字一起放大縮小（[ArticleTextScale]）
- * - 最下面一條工具列（[ArticleBottomBar]）：「推文」「回文」「到底／到頂」「重整」「分享」；「回文」（[onReply]，帶著標頭的標題與作者）進回文頁，
+ * - 最下面一條工具列（[ArticleBottomBar]）：「推文」「回文」「到底／到頂」「重整」「分享」；「回文」（[onReply]，帶著現在的標題與標頭的作者）進回文頁，
  *   置底文（沒有序號）、被刪的文章沒有；「推文」按了才展開推文的輸入列（[PushBar]，BePTT 的 `fragment_article_push`）：
  *   推／噓／→ 切換、內容、「送出」（[Session.push]），送完收起來、重讀文章、捲到最下面；「✕」或返回鍵收起來
  * - 自己的文章（標頭的作者是登入的 [account]，而且是一般文章；搜尋結果裡的也算）「⋮」多了「編輯文章」（[onEdit]）、「修改標題」
@@ -166,6 +168,9 @@ fun ArticleScreen(
     // 改標題也是。改好的那一列放在 [renamed]，頁面自己接（見下面 [changeTitle]）；接到之前不打開文章：照舊標題認不出這一篇
     val editing = rememberPending("title") { Action() }
     val renamed = rememberPending("renamed") { mutableStateOf<ArticleSummary?>(null) }
+    // 在這一頁改成了什麼：列表上的太長會被切掉，文章裡「標題」那一行又還是舊的（[currentTitle]）
+    val typedTitle = rememberPending("typed_title") { mutableStateOf<String?>(null) }
+    fun titleOf(whole: ArticleText?) = row.currentTitle(typedTitle.value, whole?.header?.title)
     val waiting = deleting.active || deleting.done || editing.active || editing.done
     val navigation = rememberNavigation(session, key, enabled = text != null || !waiting) {
         text = ArticleText.EMPTY + openArticle(board, article, search, row)
@@ -384,7 +389,7 @@ fun ArticleScreen(
             whole = session.wholeArticle(board, article, search, row)
             text = whole
         }
-        val title = whole.header?.title ?: preview?.title ?: ""
+        val title = titleOf(whole)?.text ?: ""
         val body = listOfNotNull("[$board] $title".trim(), whole.articleUrl()).joinToString("\n")
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -447,6 +452,7 @@ fun ArticleScreen(
             val old = row
             val list = session.editTitle(board, index, newTitle, search, old)
             context.toast("標題改好了")
+            typedTitle.value = newTitle
             // 照列表上改好的那一列（列表太窄會切掉後面）
             renamed.value = list.atCursor?.takeIf { it.author == old?.author && it.date == old.date }
         }
@@ -526,11 +532,11 @@ fun ArticleScreen(
             val mine = current != null && sameAccount(current.header?.author, account) &&
                 article is ArticleRef.Numbered
             val busy = editing.active || deleting.active
-            // 作者、標題用標頭的；還沒讀到標頭時用列表那一列的
+            // 作者用標頭的；還沒讀到標頭時用列表那一列的
             val author = (current?.header?.author ?: preview?.author)?.takeIf { it != "-" }
-            val title = current?.header?.title ?: preview?.title
+            val title = titleOf(current)?.text
             val byAuthor = author?.let(::sameAuthor)
-            val byTitle = current?.header?.title?.let { sameTitle(it) } ?: preview?.let { sameTitle(it) }
+            val byTitle = title?.let(::sameTitle)
             // 前四項跟看板長按的選單一樣
             MoreMenu(
                 title ?: board,
@@ -563,6 +569,7 @@ fun ArticleScreen(
         } else {
             // 只在文章變了（讀了一頁）才重切。key 用行號（[ArticleRow.key]）：前面補進缺的行時，畫面上的那則不會跟著跳
             val header = remember(current) { current.header }
+            val title = titleOf(current)
             val rows = remember(current) { current.rows() }
             val firstComment = remember(rows) { rows.indexOfFirst { it.item is ArticleItem.Comment } }
             val colors = pushColors()
@@ -573,7 +580,7 @@ fun ArticleScreen(
                 ArticleTextScale {
                     LazyColumn(Modifier.fillMaxSize().testTag("article_body"), state = listState) {
                         item(key = "header") {
-                            if (header != null) HeaderCard(header)
+                            if (header != null) HeaderCard(header.copy(title = title?.shown))
                         }
                         itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
                             when (val item = row.item) {
@@ -646,8 +653,8 @@ fun ArticleScreen(
             } else {
                 // 已經在最後一列、也讀到文章結尾了就變「到頂」
                 val end = if (atEnd && current.end != null) EndAction.TOP else EndAction.BOTTOM
-                // 回文要序號（列表上游標移過去按 y）：置底文沒有；標題、作者先拿標頭的，標頭認不出來用列表那一列
-                val originalTitle = current.header?.title ?: preview?.title
+                // 回文要序號（列表上游標移過去按 y）：置底文沒有；作者先拿標頭的，標頭認不出來用列表那一列
+                val originalTitle = title?.text
                 val originalAuthor = current.header?.author ?: preview?.author
                 val replyTo = if (article is ArticleRef.Numbered && originalTitle != null && originalAuthor != null && originalAuthor != "-") {
                     originalTitle to originalAuthor
@@ -682,7 +689,7 @@ fun ArticleScreen(
             article,
             search,
             row,
-            title = current?.header?.title ?: preview?.title ?: "",
+            title = titleOf(current)?.text ?: "",
             onDismiss = { infoOpen = false },
         )
     }
@@ -711,8 +718,10 @@ fun ArticleScreen(
         )
     }
     if (titleOpen) {
+        val title = titleOf(current)
         TitleDialog(
-            current = current?.header?.title ?: "",
+            current = title?.text ?: "",
+            hint = if (title?.cut == true) LISTED_TITLE_HINT else TITLE_HINT,
             onDismiss = { titleOpen = false },
             onConfirm = {
                 titleOpen = false
@@ -879,12 +888,13 @@ fun TitleDialog(
     current: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
-    hint: String = "分類要自己打，例如「[問題] 標題」",
+    hint: String = TITLE_HINT,
 ) {
     var title by rememberSaveable { mutableStateOf(current) }
     val problem = replyTitleProblem(title)
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = DialogTestTags,
         title = { Text("修改標題") },
         text = {
             OutlinedTextField(
@@ -904,6 +914,11 @@ fun TitleDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
+
+private const val TITLE_HINT = "分類要自己打，例如「[問題] 標題」"
+
+/** 完整的標題不知道，預填的是列表上的那一段（[com.twtrubiks.quietptt.core.ptt.CurrentTitle.cut]）。 */
+const val LISTED_TITLE_HINT = "預填的是列表上的標題，太長的會被切掉；分類要自己打，例如「[問題] 標題」"
 
 /** 推文不能送的原因；可以就是 null。最多 [maxBytes] 個 byte（中文算 2，`pushMaxBytes`）：超過的 PTT 把放不下的字丟掉。 */
 fun pushProblem(text: String, maxBytes: Int): String? {
