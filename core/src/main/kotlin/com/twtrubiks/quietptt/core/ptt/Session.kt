@@ -1483,13 +1483,14 @@ class Session(
 
     /**
      * 把 [board] 加進我的最愛（pttbbs `choose_board_add_favorite`）：走到我的最愛按 `a`，
-     * 等「請輸入欲加入的看板名稱」，打板名 Enter。已經在裡面（第一頁看得到）就不按鍵，回 false；加進去之後回 true。
+     * 等「請輸入欲加入的看板名稱」，打板名 Enter。已經在裡面就不加，回 false；加進去之後回 true。
+     * 有沒有在裡面看整份（[readFavorites]，超過一頁才翻）：已經有的再加一次 PTT 什麼都不說，只把游標移過去，看起來跟加好了一樣。
      * 板名要完全對得上（`CompleteBoard` 只收存在的板名，對不上就什麼都不加）：加完列表上看不到那個板就丟例外。
      * 「你的最愛太多了啦 真花心」這種訊息按掉、原因丟出來。
      */
     suspend fun addFavorite(board: String): Boolean = navigate {
+        if (readFavorites(goToFavorites()).any { it.name.equals(board, ignoreCase = true) }) return@navigate false
         val favorites = goToFavorites()
-        if (favorites.boards.any { it.name.equals(board, ignoreCase = true) }) return@navigate false
         noRepeat()
         val prompt = press("a", favorites) { it is Page.BoardNamePrompt && it.adding }
         val page = answer(board, prompt) { it is Page.Favorites || it is Page.PressAnyKey }
