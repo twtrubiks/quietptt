@@ -193,18 +193,21 @@ class ClaudeClientTest {
         assertEquals("模型拒絕回答這個問題", error.message)
     }
 
+    /** 取消跟關掉連線是兩條執行緒的事，誰先到不一定：連著取消很多次，每一次都要是取消，不能變成「連不上 Anthropic」。 */
     @Test
     fun cancellingClosesTheConnection() = runBlocking {
-        // 回應的標頭先到、內容卡住：模型還在寫
-        server.enqueue(
-            MockResponse.Builder().code(200).body("data: ${delta("第一段")}\n\n").bodyDelay(30, TimeUnit.SECONDS).build(),
-        )
-        // 另一條執行緒上跑：這條要卡在 takeRequest 上等
-        val job = async(Dispatchers.Default) { client().summarize("k", "Food", article) }
-        checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-        // 不用等 30 秒：取消馬上回來
-        withTimeout(5_000) { job.cancelAndJoin() }
-        assertTrue(job.isCancelled)
+        repeat(100) {
+            // 回應的標頭先到、內容卡住：模型還在寫
+            server.enqueue(
+                MockResponse.Builder().code(200).body("data: ${delta("第一段")}\n\n").bodyDelay(30, TimeUnit.SECONDS).build(),
+            )
+            // 另一條執行緒上跑：這條要卡在 takeRequest 上等
+            val job = async(Dispatchers.Default) { client().summarize("k", "Food", article) }
+            checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            // 不用等 30 秒：取消馬上回來
+            withTimeout(5_000) { job.cancelAndJoin() }
+            assertTrue(job.isCancelled)
+        }
     }
 
     @Test

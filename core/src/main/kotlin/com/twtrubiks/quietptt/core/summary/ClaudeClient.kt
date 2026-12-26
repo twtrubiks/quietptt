@@ -173,8 +173,9 @@ class ClaudeClient(http: OkHttpClient, private val url: String = API_URL) {
                 } catch (e: SummaryException) {
                     throw e
                 } catch (e: IOException) {
-                    // 外面取消時 call 被關掉也會到這裡：那是取消，不是連不上
+                    // 外面取消時 call 被關掉也會到這裡：那是取消，不是連不上。[watcher] 先收到取消、先關掉的話，這裡要等取消傳到
                     ensureActive()
+                    if (call.isCanceled()) awaitCancellation()
                     throw SummaryException("連不上 Anthropic：${e.message ?: e::class.simpleName}")
                 }
             }
