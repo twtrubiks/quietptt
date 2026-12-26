@@ -59,6 +59,11 @@ android {
     buildFeatures {
         compose = true
     }
+
+    sourceSets {
+        // GestureTest 的假 PTT 用 core 的畫面 fixture 當底圖
+        getByName("androidTest") { resources.directories.add("../core/src/test/resources") }
+    }
 }
 
 kotlin {

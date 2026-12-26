@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# 在模擬器上先跑 DeviceTest（KeyStore 加解密帳密、動圖解碼，不錄影），再一邊錄影一邊跑 DemoRecordingTest，
+# 在模擬器上先跑 DeviceTest（KeyStore 加解密帳密、動圖解碼）與 GestureTest（真的觸控，接假 PTT），都不錄影；
+# 再一邊錄影一邊跑 DemoRecordingTest，
 # 最後覆蓋安裝 release 版做冒煙測試（打開 App 沒有閃退、登入頁有出來）。
 # 模擬器連不連得到 ptt.cc 不一定（GitHub runner 通常連得到，但不靠它）：錄影與冒煙測試都只走到登入頁，不真的登入。
-# 輸出到 $1（預設 out/）：device-test.txt、demo.raw.mp4、instrument.txt、logcat.txt、screenshots/、release-smoke.txt、logcat-release.txt
+# 輸出到 $1（預設 out/）：device-test.txt、gesture-test.txt（沒過再加 gesture-logcat.txt）、demo.raw.mp4、instrument.txt、logcat.txt、screenshots/、release-smoke.txt、logcat-release.txt
 # 由 .github/workflows/record.yml 在 android-emulator-runner 裡呼叫，工作目錄是 repo 根目錄。
 set -uo pipefail
 
@@ -10,6 +11,7 @@ OUT=${1:-out}
 APP_ID=com.twtrubiks.quietptt
 TEST_CLASS=$APP_ID.DemoRecordingTest
 DEVICE_TEST_CLASS=$APP_ID.DeviceTest
+GESTURE_TEST_CLASS=$APP_ID.GestureTest
 mkdir -p "$OUT"
 
 # adb 指令都限時，卡住時早點停下來，後面的步驟還能把 log 與截圖收回來
@@ -51,6 +53,13 @@ step "DeviceTest"
 timeout 300 adb shell am instrument -w -e class "$DEVICE_TEST_CLASS" \
   "$APP_ID.test/androidx.test.runner.AndroidJUnitRunner" | tee "$OUT/device-test.txt"
 
+# 打字的頁與刪文途中的離開：真的橫著滑、返回鍵、轉螢幕。App 接測試裡的假 PTT，不連網路。不錄影
+adb logcat -c || true
+step "GestureTest"
+timeout 1200 adb shell am instrument -w -e class "$GESTURE_TEST_CLASS" \
+  "$APP_ID.test/androidx.test.runner.AndroidJUnitRunner" | tee "$OUT/gesture-test.txt"
+grep -q '^OK (' "$OUT/gesture-test.txt" || adb logcat -d > "$OUT/gesture-logcat.txt" || true
+
 adb logcat -c || true
 
 # pixel_7_pro 是 1440x3120，直接錄可能超過模擬器編碼器上限，所以錄一半尺寸；screenrecord 單次最長 180 秒
@@ -77,6 +86,10 @@ status=0
 # 測試失敗時 am instrument 的 exit code 仍是 0，要看輸出判斷
 if ! grep -q '^OK (' "$OUT/device-test.txt"; then
   echo "DeviceTest 沒有通過，詳見 $OUT/device-test.txt"
+  status=1
+fi
+if ! grep -q '^OK (' "$OUT/gesture-test.txt"; then
+  echo "GestureTest 沒有通過，詳見 $OUT/gesture-test.txt、$OUT/gesture-logcat.txt 與 $OUT/screenshots/failed-*.png"
   status=1
 fi
 if ! grep -q '^OK (' "$OUT/instrument.txt"; then
