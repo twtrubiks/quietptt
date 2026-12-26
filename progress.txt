@@ -1,0 +1,6 @@
+04:27:12 安裝 debug 版與測試 APK
+04:27:14 DeviceTest
+04:27:16 GestureTest
+04:33:09 DemoRecordingTest（錄影）
+04:33:28 收回錄影
+04:33:29 release 冒煙測試

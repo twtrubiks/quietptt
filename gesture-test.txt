@@ -1,0 +1,8 @@
+
+com.twtrubiks.quietptt.GestureTest:..............
+
+Time: 352.671
+
+OK (14 tests)
+
+

@@ -1,0 +1,95 @@
+--------- beginning of main
+12-26 04:33:28.652  1939  2329 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@b7379ef)
+12-26 04:33:28.652  1939  1953 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@b7379ef)
+--------- beginning of system
+12-26 04:33:28.659  1939  3321 I ActivityManager: START u0 {flg=0x10000000 cmp=com.twtrubiks.quietptt/.MainActivity} from uid 2000
+12-26 04:33:28.678  1939  1956 I ActivityManager: Start proc 3690:com.twtrubiks.quietptt/u0a67 for activity com.twtrubiks.quietptt/.MainActivity
+12-26 04:33:28.679  3690  3690 W rubiks.quietpt: Unexpected CPU variant for X86 using defaults: x86_64
+12-26 04:33:28.727  1566  1607 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-26 04:33:28.797  3690  3690 D OpenGLRenderer: Skia GL Pipeline
+12-26 04:33:28.798  1894  1899 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-26 04:33:28.911  1566  1607 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-26 04:33:29.015  1566  1607 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-26 04:33:29.020  3690  3710 D         : HostConnection::get() New Host Connection established 0x7dc26c23f300, tid 3710
+12-26 04:33:29.024  1566  1607 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-26 04:33:29.028  1566  1607 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->getScaleX()F (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setRotation(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setScaleY(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->getMatrix(Landroid/graphics/Matrix;)V (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setCameraDistance(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setClipToOutline(Z)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 I chatty  : uid=10067(com.twtrubiks.quietptt) identical 1 line
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setLayerType(I)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setRotationX(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setAlpha(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setElevation(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setRotationY(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setTranslationY(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setOutline(Landroid/graphics/Outline;)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setScaleX(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setPivotX(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->setTranslationX(F)Z (dark greylist, linking)
+12-26 04:33:29.033  3690  3690 W rubiks.quietpt: Accessing hidden method Landroid/view/RenderNode;->getScaleX()F (dark greylist, linking)
+12-26 04:33:29.056  3690  3710 I ConfigStore: android::hardware::configstore::V1_0::ISurfaceFlingerConfigs::hasWideColorDisplay retrieved: 0
+12-26 04:33:29.056  3690  3710 I ConfigStore: android::hardware::configstore::V1_0::ISurfaceFlingerConfigs::hasHDRDisplay retrieved: 0
+12-26 04:33:29.056  3690  3710 I OpenGLRenderer: Initialized EGL, version 1.4
+12-26 04:33:29.056  3690  3710 D OpenGLRenderer: Swap behavior 1
+12-26 04:33:29.065  3690  3710 D EGL_emulation: eglCreateContext: 0x7dc26c2442c0: maj 3 min 0 rcv 3
+12-26 04:33:29.067  3690  3710 D EGL_emulation: eglMakeCurrent: 0x7dc26c2442c0: ver 3 0 (tinfo 0x7dc26c20dc80)
+12-26 04:33:29.110  1894  2400 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-26 04:33:29.253  2581  2780 D EGL_emulation: eglMakeCurrent: 0x7dc25d69a7e0: ver 3 0 (tinfo 0x7dc25d7666c0)
+12-26 04:33:29.258  3690  3710 D EGL_emulation: eglMakeCurrent: 0x7dc26c2442c0: ver 3 0 (tinfo 0x7dc26c20dc80)
+12-26 04:33:29.258  2075  2286 D EGL_emulation: eglMakeCurrent: 0x7dc26c2383a0: ver 3 0 (tinfo 0x7dc26c2703c0)
+12-26 04:33:29.275  2075  2286 D EGL_emulation: eglMakeCurrent: 0x7dc26c2383a0: ver 3 0 (tinfo 0x7dc26c2703c0)
+12-26 04:33:29.645  3690  3710 I OpenGLRenderer: Davey! duration=768ms; Flags=1, IntendedVsync=395448308828, Vsync=395798308814, OldestInputEvent=9223372036854775807, NewestInputEvent=0, HandleInputStart=395812518053, AnimationStart=395812526187, PerformTraversalsStart=395812526413, DrawStart=395823158721, SyncQueued=395833191346, SyncStart=395859841817, IssueDrawCommandsStart=395859889078, SwapBuffers=396168656448, FrameCompleted=396243322850, DequeueBufferDuration=19000, QueueBufferDuration=70000, 
+12-26 04:33:29.653  1939  2329 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@f19995c)
+12-26 04:33:29.654  1939  1953 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@f19995c)
+12-26 04:33:29.679  1939  1962 I ActivityManager: Displayed com.twtrubiks.quietptt/.MainActivity: +986ms
+12-26 04:33:29.861  1894  1966 W SurfaceFlinger: Attempting to set client state on removed layer: Splash Screen com.twtrubiks.quietptt#0
+12-26 04:33:29.861  1894  1966 W SurfaceFlinger: Attempting to destroy on removed layer: Splash Screen com.twtrubiks.quietptt#0
+12-26 04:33:29.920  2075  2286 D EGL_emulation: eglMakeCurrent: 0x7dc26c2383a0: ver 3 0 (tinfo 0x7dc26c2703c0)
+12-26 04:33:30.059  2075  2286 I chatty  : uid=10018(com.android.systemui) RenderThread identical 6 lines
+12-26 04:33:30.083  2075  2286 D EGL_emulation: eglMakeCurrent: 0x7dc26c2383a0: ver 3 0 (tinfo 0x7dc26c2703c0)
+12-26 04:33:30.652  1939  2329 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@af235c7)
+12-26 04:33:30.652  1939  1953 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@af235c7)
+12-26 04:33:31.653  1939  2329 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@b7bdb1d)
+12-26 04:33:31.653  1939  1953 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@b7bdb1d)
+12-26 04:33:32.205  1939  2058 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-26 04:33:32.653  1939  2329 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@5ed5192)
+12-26 04:33:32.653  1939  1953 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@5ed5192)
+12-26 04:33:33.162  3618  3636 I oid.documentsu: Waiting for a blocking GC ProfileSaver
+12-26 04:33:33.653  1939  2329 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@dd26763)
+12-26 04:33:33.653  1939  1953 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@dd26763)
+12-26 04:33:33.725  1894  2400 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-26 04:33:33.725  1566  1607 D gralloc_ranchu: gralloc_alloc: Creating ashmem region of size 17973248
+12-26 04:33:33.744  3715  3715 D         : HostConnection::get() New Host Connection established 0x7eb81b82ee40, tid 3715
+12-26 04:33:33.937  3717  3717 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-26 04:33:33.939  3717  3717 I app_process: RelocateImage: /system/bin/patchoat --input-image-location=/system/framework/boot.art --output-image-directory=/data/local/tmp/dalvik-cache/x86_64 --instruction-set=x86_64 --base-offset-delta=-11210752
+12-26 04:33:34.066  3717  3717 W app_process: Unexpected CPU variant for X86 using defaults: x86_64
+12-26 04:33:34.066  3717  3717 I app_process: The ClassLoaderContext is a special shared library.
+12-26 04:33:34.067  3717  3717 I app_process: The ClassLoaderContext is a special shared library.
+12-26 04:33:34.075  3717  3717 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-26 04:33:34.078  1939  1939 V SettingsProvider: Notifying for 0: content://settings/secure/accessibility_enabled
+12-26 04:33:34.566  3690  3732 D ProfileInstaller: Installing profile for com.twtrubiks.quietptt
+12-26 04:33:34.653  1939  2329 I GnssLocationProvider: WakeLock acquired by sendMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@c0af4de)
+12-26 04:33:34.653  1939  1953 I GnssLocationProvider: WakeLock released by handleMessage(REPORT_SV_STATUS, 0, com.android.server.location.GnssLocationProvider$SvStatusInfo@c0af4de)
+12-26 04:33:35.093  3717  3717 W AccessibilityNodeInfoDumper: Fetch time: 2ms
+12-26 04:33:35.093  1939  1950 W WindowManager: removeWindowToken: Attempted to remove non-existing token: android.os.Binder@7a85f60
+12-26 04:33:35.094  1939  1939 V SettingsProvider: Notifying for 0: content://settings/secure/accessibility_enabled
+12-26 04:33:35.095  3717  3717 D AndroidRuntime: Shutting down VM
+12-26 04:33:35.112  3690  3695 I rubiks.quietpt: Compiler allocated 4MB to compile o1 up0.B(int)
+12-26 04:33:35.144  1939  2064 I ActivityManager: Force stopping com.twtrubiks.quietptt appid=10067 user=0: from pid 3737
+12-26 04:33:35.144  1939  2064 I ActivityManager: Killing 3690:com.twtrubiks.quietptt/u0a67 (adj 0): stop com.twtrubiks.quietptt
+12-26 04:33:35.145  1939  2064 W ActivityManager: Force removing ActivityRecord{4d0df85 u0 com.twtrubiks.quietptt/.MainActivity t21}: app died, no saved state
+12-26 04:33:35.145  1939  1957 W libprocessgroup: kill(-3690, 9) failed: No such process
+12-26 04:33:35.153  1894  2400 W SurfaceFlinger: Attempting to destroy on removed layer: AppWindowToken{27c60b token=Token{6e7e1da ActivityRecord{4d0df85 u0 com.twtrubiks.quietptt/.MainActivity t21}}}#0
+12-26 04:33:35.157  2166  2166 D CarrierSvcBindHelper: No carrier app for: 0
+12-26 04:33:35.173  1939  1962 W ActivityManager: setHasOverlayUi called on unknown pid: 3690
+12-26 04:33:35.180  1900  1900 I Zygote  : Process 3690 exited due to signal (9)
+12-26 04:33:35.182  1939  1957 W libprocessgroup: kill(-3690, 9) failed: No such process
+12-26 04:33:35.182  1939  1957 I libprocessgroup: Successfully killed process cgroup uid 10067 pid 3690 in 36ms
