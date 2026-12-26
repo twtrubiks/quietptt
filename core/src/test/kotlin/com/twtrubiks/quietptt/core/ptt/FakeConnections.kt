@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import java.io.Closeable
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 測試連假 PTT（[FakePtt]）用的：一個 OkHttp client、一個 [scope]，記著開過的假 PTT 與 [Session]，[close] 一起收掉。
@@ -20,8 +21,10 @@ class FakeConnections : Closeable {
 
     /** 給 [Session] 收資料用，測試自己要開 coroutine（收水球、看新信）也用這個。 */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val fakes = mutableListOf<FakePtt>()
-    private val sessions = mutableListOf<Session>()
+
+    // 同時開好幾條連線的測試（[everyFrame]）從不同的執行緒叫 [connect]
+    private val fakes = CopyOnWriteArrayList<FakePtt>()
+    private val sessions = CopyOnWriteArrayList<Session>()
 
     /** 開 [ptt]（[FakePtt.start]），收尾時一起關。 */
     fun start(ptt: FakePtt): FakePtt = ptt.start().also { fakes += it }
