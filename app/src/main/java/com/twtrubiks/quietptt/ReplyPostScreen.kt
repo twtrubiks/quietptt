@@ -262,8 +262,8 @@ fun ReplyPostScreen(
 
 /** 送出中的狀態：離開這一頁也要留著，所以不放在 composable 的區域變數。 */
 /**
- * 改過的回文標題不能送的原因；可以就是 null。pttbbs `do_reply_title` 的「新標題：」最多 [REPLY_TITLE_BYTES] 個 byte
- * （`TTLEN` 減結尾，中文字算 2）。
+ * 改過的回文標題、修改標題（[TitleDialog]）不能送的原因；可以就是 null。pttbbs `do_reply_title` 的「新標題：」與 `edit_title` 的「標題：」
+ * 最多 [REPLY_TITLE_BYTES] 個 byte（`TTLEN` 減結尾，中文字算 2），比發文的標題欄（[TITLE_BYTES]）長。
  */
 fun replyTitleProblem(title: String): String? {
     val t = title.trim()

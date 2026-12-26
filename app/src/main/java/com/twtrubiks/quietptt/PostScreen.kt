@@ -337,7 +337,7 @@ fun signatureLabel(signature: String): String = when (signature) {
 }
 
 /**
- * 標題不能送的原因；可以就是 null。pttbbs `do_general` 的標題欄最多 [TITLE_BYTES] 個 byte（`DISP_TTLEN`，中文字算 2），
+ * 標題不能送的原因；可以就是 null。pttbbs `do_general` 的標題欄最多 [TITLE_BYTES] 個 byte（`DISP_TTLEN` 減結尾，中文字算 2；**真機**也是），
  * 分類「[問卦] 」也算在裡面，超過的會被截掉。
  */
 fun titleProblem(title: String, category: String?): String? {
@@ -348,7 +348,7 @@ fun titleProblem(title: String, category: String?): String? {
     return if (bytes > TITLE_BYTES) "標題太長（含分類最多 $TITLE_BYTES 個字元，中文算 2 個；現在 $bytes 個）" else null
 }
 
-const val TITLE_BYTES = 48
+const val TITLE_BYTES = 45
 
 /**
  * 發文沒帶分類：沒選（[category] 是 null），標題開頭也不是自己打的「[分類]」（有人習慣直接打在標題裡）。

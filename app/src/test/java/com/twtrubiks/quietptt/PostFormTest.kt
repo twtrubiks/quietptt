@@ -6,16 +6,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 發文頁：標題的檢查（含分類最多 48 個 byte）、沒選分類的判斷、簽名檔的字、確認對話框的內容。 */
+/** 發文頁：標題的檢查（含分類最多 45 個 byte）、沒選分類的判斷、簽名檔的字、確認對話框的內容。 */
 class PostFormTest {
     @Test
     fun titleMustFitWithItsCategory() {
         assertEquals("請輸入標題", titleProblem("  ", null))
         assertNull(titleProblem("有沒有安靜的八卦", "問卦"))
-        // 20 個中文字 40 byte 加「[問卦] 」7 byte = 47
-        assertNull(titleProblem("一".repeat(20), "問卦"))
-        assertTrue(titleProblem("一".repeat(21), "問卦")!!.startsWith("標題太長"))
-        assertNull(titleProblem("一".repeat(24), null))
+        // 19 個中文字 38 byte 加「[問卦] 」7 byte = 45，剛好
+        assertNull(titleProblem("一".repeat(19), "問卦"))
+        assertTrue(titleProblem("一".repeat(19) + "a", "問卦")!!.startsWith("標題太長"))
+        assertNull(titleProblem("一".repeat(22) + "a", null))
+        assertTrue(titleProblem("一".repeat(23), null)!!.startsWith("標題太長"))
     }
 
     @Test

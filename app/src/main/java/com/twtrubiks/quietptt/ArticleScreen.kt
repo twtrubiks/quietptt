@@ -882,7 +882,7 @@ fun TitleDialog(
     hint: String = "分類要自己打，例如「[問題] 標題」",
 ) {
     var title by rememberSaveable { mutableStateOf(current) }
-    val problem = titleProblem(title, null)
+    val problem = replyTitleProblem(title)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("修改標題") },
