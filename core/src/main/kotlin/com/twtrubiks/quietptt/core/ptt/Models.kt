@@ -70,7 +70,13 @@ data class ArticleSummary(
     val deleted: Boolean get() = author == "-"
 
     /**
-     * 標題拿掉列表上的回文、轉錄記號（pttbbs `readdoent`：回文「R: 」、轉錄「轉 」、鎖文「鎖 」、連署「ˇ 」；一般文章的「□」解析時就拿掉了）：
+     * 被隱藏的文章：作者還在，標題換成「隱 [已隱藏]」（pttbbs `readdoent` 的 `SUBJECT_HIDDEN`；照原始碼寫的，沒有真機畫面）。
+     * 跟被刪的一樣打不開：按 Enter 畫面不會變（`read_post` 的 `READ_SKIP`）。
+     */
+    val hidden: Boolean get() = title == HIDDEN_TITLE
+
+    /**
+     * 標題拿掉列表上的回文、轉錄記號（pttbbs `readdoent`：回文「R: 」、轉錄「轉 」、隱藏「隱 」（站方也用過「鎖 」）、連署「ˇ 」；一般文章的「□」解析時就拿掉了）：
      * 剩下的是 pttbbs `subject()` 去掉「Re: 」「Fw: 」的那段，原文跟回文都有。看板長按「尋找同標題文章」拿它搜標題（PTT 的標題搜尋是找子字串）。
      * 列表太窄被切掉的（[cut]）也還是完整標題的一段，一樣搜得到（最後的「…」不算）。
      */
@@ -96,8 +102,14 @@ data class ArticleSummary(
     )
 }
 
+/** 隱藏的文章在列表上的標題（[ArticleSummary.hidden]）。 */
+private const val HIDDEN_TITLE = "隱 [已隱藏]"
+
+/** 使用者在 PTT 封鎖的作者，他的文章在列表上的標題（pttbbs `readdoent` 的 `SUBJECT_BLOCKED`；前面可能有「鎖 」）：打得開，文章裡的標題還在。 */
+private const val BLOCKED_TITLE = "[已封鎖]"
+
 /** 列表上標題前面的記號（[ArticleSummary.subject]）。後面一定接空白：「轉職…」這種標題不是轉錄。 */
-private val SUBJECT_MARK = Regex("""^(R:|轉|鎖|ˇ)\s+""")
+private val SUBJECT_MARK = Regex("""^(R:|轉|鎖|隱|ˇ)\s+""")
 
 /**
  * 被切掉的標題（不含前面的「□ 」，含最後的「…」）至少佔幾欄：列表放得下 46 欄（pttbbs `bbs_coldefs`），放不下就留 44 欄再補「…」（`vs_col_render`），
@@ -114,11 +126,11 @@ data class CurrentTitle(val text: String, val cut: Boolean = false) {
 /**
  * 列表上這一列的文章現在的標題。改標題只改列表（pttbbs `edit_title` 只動 `.DIR`），文章裡「標題」那一行還是發文時的（**真機**），
  * 所以標頭的標題不一定是現在的。[known] 是知道的完整標題（剛在 App 改的、標頭的），拿第一個跟這一列對得上的；
- * 都對不上就是改過，用這一列的，前面的「R: 」「轉 」換回「Re: 」「Fw: 」。沒有這一列、文章被刪了就拿第一個知道的。
+ * 都對不上就是改過，用這一列的，前面的「R: 」「轉 」換回「Re: 」「Fw: 」。沒有這一列、文章被刪了、標題被 PTT 換掉（[ArticleSummary.hidden]、[BLOCKED_TITLE]）就拿第一個知道的。
  */
 fun ArticleSummary?.currentTitle(vararg known: String?): CurrentTitle? {
     val titles = known.filterNotNull()
-    if (this == null || deleted) return titles.firstOrNull()?.let { CurrentTitle(it) }
+    if (this == null || deleted || hidden || subject == BLOCKED_TITLE) return titles.firstOrNull()?.let { CurrentTitle(it) }
     titles.firstOrNull(::isTitled)?.let { return CurrentTitle(it) }
     val mark = when (SUBJECT_MARK.find(title)?.groupValues?.get(1)) {
         "R:" -> "Re: "
@@ -440,10 +452,10 @@ data class UserInfo(
 )
 
 /**
- * 呼叫器的狀態（pttbbs `include/modes.h` 的 `WMSG_ON`、`WMSG_FRIENDONLY`、`WMSG_OFF`）：誰可以丟水球、找你聊天（水球與聊天同一個規則，`WMSG_ACCEPTS`）。
+ * 呼叫器的狀態（pttbbs `include/modes.h` 的 `CHATMSG_ON`、`CHATMSG_FRIENDONLY`、`CHATMSG_OFF`）：誰可以丟水球、找你聊天（水球與聊天同一個規則，`CHATMSG_ACCEPTS`）。
  * [mark] 是使用者名單上代號前面那格的記號（`talk.c` `userlist_renderer` 的 `pagerchar`「* **f」：打開是空白、好友是「f」、關閉是「*」），
- * [label] 是 PTT 的叫法，[blocksWaterballs] 是這個狀態下誰都丟不進來：關閉（`iswritable_stat` 不給按 `w`、`my_write_is_rejected` 說拒收）。
- * 「好友」是丟的人不是好友才不收。在使用者名單按 `p` 照 打開 → 好友 → 關閉 的順序輪（`chat_toggle_mode` 的 `WMSG_NEXT`）。
+ * [label] 是 PTT 的叫法，[blocksWaterballs] 是這個狀態下誰都丟不進來：關閉（`chatmsg_writable_stat` 不給按 `w`、`chatmsg_is_rejected` 說拒收）。
+ * 「好友」是丟的人不是好友才不收。在使用者名單按 `p` 照 打開 → 好友 → 關閉 的順序輪（`chat_toggle_mode` 的 `CHATMSG_NEXT`）。
  */
 enum class PagerMode(val mark: Char, val label: String, val blocksWaterballs: Boolean = false) {
     ON(' ', "打開"),
@@ -452,13 +464,13 @@ enum class PagerMode(val mark: Char, val label: String, val blocksWaterballs: Bo
 }
 
 /**
- * 別人丟來的一顆水球（pttbbs `format_write_alert` 畫在最下面一列的「★代號 內容」）：[from] 是誰丟的，[text] 是內容。
+ * 別人丟來的一顆水球（pttbbs `format_msg_alert` 畫在最下面一列的「★代號 內容」）：[from] 是誰丟的，[text] 是內容。
  */
 data class WaterBall(val from: String, val text: String)
 
 /** 丟水球（[Session.throwWaterBall]）的結果。 */
 enum class WaterBallResult {
-    /** PTT 說「訊息砸過去了」「再補上一粒」。 */
+    /** PTT 說「訊息送出去了」「再補上一粒」。 */
     SENT,
 
     /** 確認之後 PTT 回到原來的畫面，沒有看到成功或失敗的訊息（訊息一閃就被重畫蓋掉；用 Ctrl-R 回的多半是這個）：應該丟出去了。 */
@@ -476,14 +488,14 @@ enum class WaterBallResult {
     /** 對方收到太多水球還沒看（「對方不行了」）。 */
     FULL,
 
-    /** PTT 說沒丟到（「沒打中」、系統異常）。 */
+    /** PTT 說沒丟到（「沒送到」、系統異常）。 */
     FAILED,
 
     /** 小天使、小主人丟來的水球：不在這裡回（PTT 回它們的問法不一樣；從名單回小主人會露出自己的代號），沒有丟。 */
     ANGEL,
 
     /**
-     * 自己的呼叫器是關閉（對方回不了），PTT 問「您的呼叫器目前設定為關閉。要打開它嗎」（pttbbs `my_write_check_wmsg_status`）；
+     * 自己的呼叫器是關閉（對方回不了），PTT 問「您的呼叫器目前設定為關閉。要打開它嗎」（pttbbs `chatmsg_check_own_pager`）；
      * App 答不要、不替使用者改設定，沒有丟。
      */
     PAGER_OFF,

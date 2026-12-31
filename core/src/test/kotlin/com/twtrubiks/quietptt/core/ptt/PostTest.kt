@@ -42,6 +42,13 @@ class PostTest {
         assertTrue("$editor", editor is Page.Editor && editor.insertMode && !editor.indentMode)
         val indented = ScreenParser.parse(Screen.of(replaceRow(EDITOR, 23, EDITOR_STATUS.replace("│aipr║", "│aIpr║"))))
         assertTrue("$indented", indented is Page.Editor && indented.indentMode)
+        // 第四格是格式（pttbbs `edit_msg`）：「m」是 BBS，「M」是 Markdown（左邊的標籤也換成「編輯 Markdown」）
+        val bbs = EDITOR_STATUS.replace("│aipr║  1:  1", "│aipm║ 12:  7")
+        val markdown = bbs.replace("編輯文章", "編輯 Markdown").replace("│aipm║", "│aipM║")
+        for (status in listOf(bbs, markdown)) {
+            val page = ScreenParser.parse(Screen.of(replaceRow(EDITOR, 23, status)))
+            assertTrue("$status: $page", page is Page.Editor && page.insertMode && !page.indentMode && page.line == 12 && page.column == 7)
+        }
         assertTrue(ScreenParser.parse(Screen.of(SAVE_PROMPT)) is Page.SavePrompt)
         assertTrue(ScreenParser.parse(Screen.of(SIGNATURE_PROMPT)) is Page.SignaturePrompt)
         assertTrue(ScreenParser.parse(Screen.of(ANONYMOUS_PROMPT)) is Page.AnonymousPrompt)

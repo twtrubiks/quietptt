@@ -11,7 +11,7 @@ import com.twtrubiks.quietptt.core.transport.FakePtt
  * 測試在兩次按鍵之間改 [posts]，就是別人刪文、發文；列表每按一個鍵重讀一次。
  */
 class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
-    data class Post(val author: String, val title: String, val date: String = "12/22", val headerTitle: String = title, val pushes: List<String> = emptyList(), val pages: Int = 1)
+    data class Post(val author: String, val title: String, val date: String = "12/22", val headerTitle: String = title, val pushes: List<String> = emptyList(), val pages: Int = 1, val kind: String = "□")
 
     /** 看板上現在的文章，第 1 篇起。 */
     @Volatile var posts: List<Post> = posts
@@ -99,7 +99,7 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
             key == Keys.UP -> cursor = (cursor - 1).coerceAtLeast(1)
             key == Keys.PAGE_UP -> cursor = (cursor - ROWS).coerceAtLeast(1)
             // 被刪的那列按 Enter 沒反應
-            key == "\r" -> { opened = listed.getOrNull(cursor - 1)?.takeIf { it.author != "-" }; page = 1 }
+            key == "\r" -> { opened = listed.getOrNull(cursor - 1)?.takeIf { it.author != "-" && it.kind != "隱" }; page = 1 }
             key == "a" -> prompt = "作者"
             key == "d" && author == null -> prompt = "刪除"
             key == "T" && author == null -> prompt = "標題"
@@ -129,7 +129,7 @@ class ShiftingBoard(posts: List<Post>, private val board: String = "Test") {
             listed.getOrNull(first + i)?.let {
                 Fixtures.articleRow(
                     first + i + 1, push = if (it.pushes.isEmpty()) "  " else "%2d".format(it.pushes.size),
-                    date = it.date, author = it.author, title = it.title, cursor = if (first + i + 1 == cursor) ">" else " ",
+                    date = it.date, author = it.author, title = it.title, kind = it.kind, cursor = if (first + i + 1 == cursor) ">" else " ",
                 )
             }.orEmpty()
         }

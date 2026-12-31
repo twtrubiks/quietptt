@@ -141,6 +141,17 @@ class ListShiftTest {
     }
 
     @Test
+    fun aHiddenRowIsToldRightAway() = onBoard(a, Post("someone", "[已隱藏]", kind = "隱"), c) { _, session ->
+        session.showBoard("Test")
+        try {
+            session.openArticle("Test", ArticleRef.Numbered(2))
+            fail("隱藏的打不開")
+        } catch (e: RefusedException) {
+            assertEquals("這篇文章被隱藏了，打不開", e.message)
+        }
+    }
+
+    @Test
     fun aHalfDrawnListIsNotTakenAsTheResults() {
         val posts = (1..40).map { if (it % 4 == 0) Post("me", "我的第 $it 篇") else Post("user$it", "第 $it 篇") }
         onBoard(*posts.toTypedArray()) { board, session ->

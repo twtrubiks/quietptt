@@ -47,7 +47,7 @@ fun sentFromLabel(custom: String): String {
     return "文末加上「${lines.first()}${if (lines.size > 1) "…" else ""}」"
 }
 
-/** 設定頁「呼叫器」每個狀態下面那行說明（pttbbs `WMSG_ACCEPTS`：水球與聊天同一個規則；壞人一律不行）。 */
+/** 設定頁「呼叫器」每個狀態下面那行說明（pttbbs `CHATMSG_ACCEPTS`：水球與聊天同一個規則；壞人一律不行）。 */
 fun pagerNote(mode: PagerMode): String = when (mode) {
     PagerMode.ON -> "大家都可以丟水球、找你聊天"
     PagerMode.FRIENDS -> "只有好友可以丟水球、找你聊天"

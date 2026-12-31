@@ -1,6 +1,6 @@
 # 跟 pttbbs 原始碼的落差
 
-pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了、App 還照舊寫法的地方。修好一項就從這裡拿掉，行為寫進 `docs/spec.md`。
+pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `aba147c`）已經改了、App 還照舊寫法的地方。修好一項就從這裡拿掉，行為寫進 `docs/spec.md`。
 括號裡的 hash 是 pttbbs 的 commit。
 
 ## 前提
@@ -19,12 +19,6 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 - App：`MailScreen.kt` 的 `canReply` 只擋「[」「-」開頭的寄件人，站外信也有回信鈕；`Session.finishMail` 認不得多出來的那頁。`docs/spec.md` 寫不做寄站外。
 - pttbbs：`mail.c` 的 `mail_ui_send_internet`（`7cca8ea7`）：存檔、選簽名檔之後清畫面問「信件即將寄給 … 確定要寄出嗎? (Y/N) [Y]」（讀一個鍵，n 以外都寄出）。
 - 影響：App 約 3 秒後報「可能寄出了」，PTT 還停在那頁等鍵，之後每個操作都說認不出畫面。確定，只在回站外信時。要嘛擋掉站外信的回信，要嘛認這頁。
-
-### A2. 編輯器狀態列的 `aipr` 換成 `aipm`
-
-- App：`ScreenParser` 的 `EDITOR_STATUS` 最後一個字母只認 `r`／`R`。
-- pttbbs：`edit.c`（`803c4c3`）拿掉 Raw 模式，那一格改成 Markdown 的 `m`／`M`：「║插入│aipm║  1:  1」；Markdown 的文章最下面左邊是「編輯 Markdown」。
-- 影響：線上的 ptt.cc 還是 `aipr`（真機），上線之後發文、回文、編輯、寫信的編輯器全部認不出來。
 
 ## B. 要站方開了設定才會發生（PTT2 已經開了）
 
@@ -59,14 +53,20 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 - `bbs.c` 的 `read_post`（`3f868d13`、`16626e11`）：`FILE_SUSPICIOUS` 的文章先 `more(FN_FILE_SUSPICIOUS_DESC)` 一頁說明，再開文章。列表上這種文章推文數欄空白、作者欄變暗。
 - App 的 `Session.goToArticle` 看到第一個「瀏覽」就當成文章：說明頁被當成整篇（沒有標頭、100%），在說明頁按 X 沒反應，推文會逾時。
 
+### B5. 編輯 Markdown 的文章之前多一頁詢問（nest backend 才有 Markdown 的文章）
+
+- `bbs.c` 的 `prompt_edit_markdown`（`62249d1`）：文章是 Markdown 格式的話，按 `E` 先清畫面，標題「【 編輯網頁格式 (Markdown) 文章 】」，
+  最下面「請選擇: [1] 繼續 Markdown 編輯 [2] 轉為 BBS ANSI 編輯 [q] 取消: 」（讀一個鍵）。`Session.editArticle` 只等編輯器或任意鍵，會逾時、停在那頁。
+- 進了編輯器之後認得出來（「編輯 Markdown … ║插入│aipM║」）。
+
 ## 先不修（使用者決定跳過）
 
-### 開了兩階段驗證（2FA）的帳號登不進去
+### 開了兩步驟驗證（2FA）的帳號登不進去
 
-- App：不輸入驗證碼。`Session.login` 認得 PTT 問驗證碼的畫面，回 `LoginResult.Failed`「這個帳號開了兩階段驗證（2FA），App 還不支援…」（`Session.TWO_FACTOR`）。
-- pttbbs：`daemon/logind/logind.c`，帳密對、`u_2fa` 開著時（`AUTH_RESULT_NEED_2FA`）在第 22 列畫「請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):」（`TFA_PROMPT_MSG`），
+- App：不輸入驗證碼。`Session.login` 認得 PTT 問驗證碼的畫面，回 `LoginResult.Failed`「這個帳號開了兩步驟驗證（2FA），App 還不支援…」（`Session.TWO_FACTOR`）。
+- pttbbs：`daemon/logind/logind.c`，帳密對、`u_2fa` 開著時（`AUTH_RESULT_NEED_2FA`）在第 22 列畫「請輸入兩步驟驗證碼(6位限時數字 或8位救援碼):」（`TFA_PROMPT_MSG`），
   打錯畫「驗證碼錯誤！請確認後重新輸入。」（`7665e5cd`、`5bb97f4e`、`baa163dd`、`0e16ec8f`）。`U_2FA_NEWIP` 只有 IP 跟上次一樣才跳過，手機常換 IP。
-- 個人設定區有「(2)FA 設定兩階段認證」。確定，限開了 2FA 的帳號。
+- 個人設定區有「(2)FA 設定兩步驟驗證」。確定，限開了 2FA 的帳號。
 
 ## D. 只是註解或文件過時
 
@@ -83,7 +83,7 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 
 - 登入：logind 的代號、密碼提示與列號、重複登入、錯誤嘗試紀錄、沒寫完的文章、歡迎畫面；主選單與【休閒聊天區】【個人設定區】【個人檔案】【私人信件區】；新信提醒「你有新信件」。
 - 看板列表：欄位、標題列、第 1 列、最下面的標籤、翻頁、`d`、`M`、`a`、`s`、`/`、補完、空的分類、進板的投票詢問。
-- 文章列表：`readdoent` 的欄寬與順序、置底、被刪、鎖文、進板畫面、`/`、`a`、`#`、跳至第幾項、沒開評分時的 `Q` 框、改標題、自刪表單、「+」「~」。
+- 文章列表：`readdoent` 的欄寬與順序、置底、被刪、隱藏、封鎖的作者、進板畫面、`/`、`a`、`#`、跳至第幾項、沒開評分時的 `Q` 框、改標題、自刪表單、「+」「~」。
 - 讀文章：pmore 的進度列與「(←)離開」、翻頁按鍵、標頭、「※ 發信站:」「※ 文章網址:」「※ 編輯:」、files backend 的推文列格式與推文流程。
-- 發文、回文、寫信、回信、讀信、信箱列表、查詢網友的欄位、使用者名單的版面與按鍵。
+- 發文、回文、寫信、回信、讀信、信箱列表、查詢網友的欄位、使用者名單的版面與按鍵、丟水球的提示與 Ctrl-R 的訊息視窗。
 - 終端：pfterm 送的跳脫序列 App 都處理；客戶端照舊收 Big5-UAO。

@@ -245,7 +245,7 @@ sealed interface Page {
     data class QuoteRatioPrompt(override val screen: Screen) : Page
 
     /**
-     * 編輯器（pttbbs `vedit`）：最下面一列「編輯文章 … ║插入│aipr║  1:  1」。[insertMode] 插入／取代，[indentMode] 自動縮排，
+     * 編輯器（pttbbs `vedit`）：最下面一列「編輯文章 … ║插入│aipm║  1:  1」。[insertMode] 插入／取代，[indentMode] 自動縮排，
      * [line]／[column] 是游標在第幾行、第幾欄（1 起）。
      */
     data class Editor(

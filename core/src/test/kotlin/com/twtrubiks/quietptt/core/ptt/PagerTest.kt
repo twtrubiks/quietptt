@@ -150,7 +150,7 @@ class PagerTest {
         /** 代號下面多出密碼的提示（最下面的提示才算數）。 */
         val PASSWORD: String = replaceRow(Fixtures.text("login"), 22, "請輸入您的密碼: ")
 
-        /** 按 `p` 輪的記號（pttbbs `chat_toggle_mode` 的 `WMSG_NEXT`）：打開 → 好友 → 關閉。 */
+        /** 按 `p` 輪的記號（pttbbs `chat_toggle_mode` 的 `CHATMSG_NEXT`）：打開 → 好友 → 關閉。 */
         val CYCLE = listOf(' ', 'f', '*')
 
         /**
@@ -174,7 +174,7 @@ class PagerTest {
                 "  編號   P 代號         暱稱             故鄉             動態         閒置",
             )
             val blank = List(24 - head.size - rows.size - 1) { "" }
-            return (head + rows + blank + " 休閒聊天  (TAB/f)排序/好友 (a/o)交友 (q/w)查詢/丟水球 (t/m)聊天/寫信 (h)說明").joinToString("\n")
+            return (head + rows + blank + " 休閒聊天  (w)傳送訊息 (q)查詢 (→)聊天 (m)寄信 (Tab)排序     (←)離開 (h)說明").joinToString("\n")
         }
     }
 }

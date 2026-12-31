@@ -165,11 +165,25 @@ class SessionTest {
 
     @Test
     fun anAccountWithTwoFactorSaysSo() = runBlocking {
-        // 帳密對、開了兩階段驗證：logind 在第 21 列問驗證碼。App 不支援，說清楚，不說成密碼錯
-        val ptt = loginServer(afterPassword = { show(replaceRow(accountTyped("someone"), 21, "請輸入兩階段(2FA)驗證碼(6位限時數字 或8位救援碼):")) })
+        // 帳密對、開了兩步驟驗證：logind 在第 21 列問驗證碼。App 不支援，說清楚，不說成密碼錯
+        val ptt = loginServer(afterPassword = { show(replaceRow(accountTyped("someone"), 21, "請輸入兩步驟驗證碼(6位限時數字 或8位救援碼):")) })
         val session = connections.connect(ptt)
         val result = session.login("someone", PASSWORD)
         assertTrue("$result", result is LoginResult.Failed && result.message == Session.TWO_FACTOR)
+    }
+
+    @Test
+    fun aLoginRefusedByTheAccountServiceSaysWhyRightAway() = runBlocking {
+        // logind 把原因畫在密碼那列、又回去問代號（`ACCOUNT_LOCKED_MSG`、`PERSON_FAIL_MSG`）：不是密碼錯，不要等到逾時，也不要再送
+        for (why in listOf("密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。", "帳號系統維護中，暫時無法登入，請稍後再試。")) {
+            val ptt = loginServer(afterPassword = { show(replaceRow(LOGIN, 21, why)) })
+            val session = connections.connect(ptt)
+            val started = System.currentTimeMillis()
+            val result = session.login("someone", PASSWORD)
+            assertTrue("$result", result is LoginResult.Failed && result.message == "${Session.LOGIN_REFUSED}：$why")
+            assertTrue("等太久", System.currentTimeMillis() - started < 5_000)
+            assertEquals(listOf("someone\r", "$PASSWORD\r"), ptt.received)
+        }
     }
 
     /** 登入的假 PTT：帳密對了之後照 [after] 一步一步畫（收到的鍵 → 要畫的畫面；沒寫到的不回）。 */
@@ -207,10 +221,12 @@ class SessionTest {
 
     @Test
     fun screensTheUserMustAnswerStopTheLogin() = runBlocking {
-        // 信箱遠超出上限（整理到上限以下才放行）、使用者條款更新：App 不替使用者答，停下來說原因
+        // 信箱遠超出上限（整理到上限以下才放行）、使用者條款更新、要驗證聯絡信箱、閒置帳號：App 不替使用者答，停下來說原因
         for ((screen, message) in listOf(
             replaceRow(MAIN_MENU, 23, " ◆ 您保存信件數目 4100 遠超出上限 100, 請整理" + " ".repeat(10) + "[按任意鍵繼續]") to Session.MAILBOX_OVER_LIMIT,
             replaceRow(MAIN_MENU, 23, " ◆ 使用者條款已經更新, 請重新檢視." + " ".repeat(30) + "[按任意鍵繼續]") to Session.LOGIN_NEEDS_AGREEMENT,
+            "【 驗證聯絡信箱 】\n您好,\n  請輸入您的 E-Mail，我們會寄發含有驗證碼的信件給您。" to Session.LOGIN_NEEDS_EMAIL,
+            "【 閒置帳號 】\n\n此帳號已經很久沒有使用，成為閒置帳號。\n為了確認是您本人，請用聯絡信箱收取驗證碼後才能繼續使用。" to Session.LOGIN_IDLE_ACCOUNT,
         )) {
             val ptt = loginThen(screen, emptyMap())
             val session = connections.connect(ptt)

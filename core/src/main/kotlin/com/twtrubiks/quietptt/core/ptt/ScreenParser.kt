@@ -18,7 +18,7 @@ object ScreenParser {
         val bottom = lines.last()
         // 文章頁最下面那列是固定的進度列：先認它，內文裡寫了什麼字都不算
         if (bottom.trimStart().startsWith("瀏覽")) return articleView(screen)
-        // 編輯器最下面那列是「編輯文章 … ║插入│aipr║  1:  1」（pttbbs `edit_msg`）：也先認它，正在打的字不算
+        // 編輯器最下面那列是「編輯文章 … ║插入│aipm║  1:  1」（pttbbs `edit_msg`）：也先認它，正在打的字不算
         editor(screen)?.let { return it }
         // 找看板的輸入框與候選清單：最下面可能是「按空白鍵可列出更多項目 [按任意鍵繼續]」，要排在任意鍵前面
         boardNamePrompt(screen)?.let { return it }
@@ -190,7 +190,7 @@ object ScreenParser {
         id.takeIf { it.isNotBlank() }?.let { Regex("""(?<![A-Za-z0-9])${Regex.escape(it.trim())}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE) }
 
     /**
-     * 畫面上別人丟來的水球（pttbbs `format_write_alert` → `outmsg`：亮黃字青底的「★代號」、接白字紫底的「 內容 」）。沒有就回 null；在哪一列看 [waterBallRow]。
+     * 畫面上別人丟來的水球（pttbbs `format_msg_alert` → `outmsg`：亮黃字青底的「★代號」、接白字紫底的「 內容 」）。沒有就回 null；在哪一列看 [waterBallRow]。
      * **照原始碼寫的，沒有真機畫面**。
      */
     fun waterBall(screen: Screen): WaterBall? = waterBallRow(screen)?.let { waterBallAt(screen, it) }
@@ -218,7 +218,7 @@ object ScreenParser {
     }
 
     /**
-     * 水球是不是小主人丟給小天使的（pttbbs `angel_wmsg_color`：`MSGMODE_TOANGEL` 的「★代號」是亮白字青底，其他的是亮黃字青底）：
+     * 水球是不是小主人丟給小天使的（pttbbs `angel_chatmsg_color`：`MSGMODE_TOANGEL` 的「★代號」是亮白字青底，其他的是亮黃字青底）：
      * 認第 0 欄「★」的前景是白色。不是水球回 false。**照原始碼寫的，沒有真機畫面**。
      */
     fun waterBallToAngel(screen: Screen): Boolean =
@@ -367,12 +367,12 @@ object ScreenParser {
     }
 
     /**
-     * 編輯器的狀態列：「║插入│aipr║  1:  1」（`edit_msg`：插入／取代、a 彩色、i 自動縮排、p 注音、r raw，大寫是開著；
-     * 最後是游標的「行:欄」，`%3d:%3d`）。
+     * 編輯器的狀態列：左邊「編輯文章」（Markdown 的文章是「編輯 Markdown」），右邊「║插入│aipm║  1:  1」（`edit_msg`：插入／取代、
+     * a 彩色、i 自動縮排、p 注音、m Markdown，大寫是開著；最後是游標的「行:欄」，`%3d:%3d`）。第四格也有「r」（raw）的：**真機**是「aipr」，兩種都認。
      */
     private fun editor(screen: Screen): Page? {
         val bottom = screen.lines.last()
-        if (!bottom.contains("編輯文章")) return null
+        if (!bottom.contains("編輯文章") && !bottom.contains("編輯 Markdown")) return null
         val status = EDITOR_STATUS.find(bottom) ?: return null
         return Page.Editor(
             screen,
@@ -552,10 +552,10 @@ object ScreenParser {
      * 1～6  序號 %6d 靠右；置底文是「  ★ 」
      * 7     空白
      * 8     標記：+ 未讀、~ 有新推文、m/M 已標記、! 已解決、s/S、=、*、#、D…（沒有就是空白）
-     * 9～10 推文數：爆、1～99、X1～X9、XX、--（鎖文）
+     * 9～10 推文數：爆、1～99、X1～X9、XX、--（隱藏的文章、封鎖的作者）
      * 11～16 日期 %-6.5s（「11/07 」「 7/18 」）
      * 17～29 作者
-     * 30～  「□ 標題」（回文是「R: 」、轉錄「轉 」、鎖文「鎖 」、連署「ˇ 」，只拿掉一般文章的「□」）
+     * 30～  「□ 標題」（回文是「R: 」、轉錄「轉 」、隱藏「隱 」、連署「ˇ 」，只拿掉一般文章的「□」）
      * ```
      *
      * 推文數後面**緊接著日期，沒有空格**（「+ 511/07」）：以前用正規式要求中間有空格，有推文的列全都認不出來。
@@ -802,7 +802,7 @@ object ScreenParser {
     // 「1.問題 2.建議 」：分類不含空白與括號（後面的「(1-8或不選)」不是分類）。每個分類是 `%4.4s`，不到 4 個 byte 的前面補空白：
     // 一個字的分類是「5.  圖」（**真機**：Test 板「1.測試 2.色彩 3.控制 4.簽名 5.  圖 6.動畫 7.互動 8.公告」）
     private val CATEGORY = Regex("""(\d)\.\s*([^\s(]+)""")
-    private val EDITOR_STATUS = Regex("""║(插入|取代)│([aA][iI][pP][rR])║\s*(\d+):\s*(\d+)""")
+    private val EDITOR_STATUS = Regex("""║(插入|取代)│([aA][iI][pP][rRmM])║\s*(\d+):\s*(\d+)""")
 
     // 板名：英數、底線、減號、點（**真機**：候選清單裡有「M.D.Scout87」）；清單太長時最後一格是「...」，不是板名
     private val BOARD_NAME = Regex("""[A-Za-z0-9_.\-]*[A-Za-z0-9_\-][A-Za-z0-9_.\-]*""")

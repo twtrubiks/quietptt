@@ -36,6 +36,16 @@ class CurrentTitleTest {
     }
 
     @Test
+    fun titlesPttMasksAreNotTheTitle() {
+        // 隱藏的文章、封鎖的作者：列表上的標題是 PTT 換掉的（pttbbs `readdoent`），不是改過標題
+        for (masked in listOf("隱 [已隱藏]", "[已封鎖]", "鎖 [已封鎖]")) {
+            assertEquals(masked, CurrentTitle("[問題] 合約到期"), row(masked).currentTitle("[問題] 合約到期"))
+        }
+        assertTrue(row("隱 [已隱藏]").hidden)
+        assertFalse("封鎖的打得開", row("[已封鎖]").hidden)
+    }
+
+    @Test
     fun longTitlesAreCutInTheList() {
         // 前面多一個半形字：切的地方會落在中文字中間
         for (pad in listOf("", "a")) {

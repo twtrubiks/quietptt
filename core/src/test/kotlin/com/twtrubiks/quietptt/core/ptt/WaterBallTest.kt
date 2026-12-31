@@ -186,7 +186,7 @@ class WaterBallTest {
 
     @Test
     fun aUserWithThePagerOffIsNotEvenAsked() = runBlocking {
-        // 呼叫器關閉的人誰都丟不進去（pttbbs `iswritable_stat` 的 `WMSG_ACCEPTS`，按 w 沒反應）：不按 w，直接算不收
+        // 呼叫器關閉的人誰都丟不進去（pttbbs `chatmsg_writable_stat` 的 `CHATMSG_ACCEPTS`，按 w 沒反應）：不按 w，直接算不收
         assertEquals(true, PagerMode.OFF.blocksWaterballs)
         assertEquals(false, PagerMode.FRIENDS.blocksWaterballs)
         val ptt = bbs(others = PagerMode.OFF)
@@ -197,7 +197,7 @@ class WaterBallTest {
 
     @Test
     fun whenTheFirstRowOfSomeoneLoggedInTwiceSaysGoneTheNextRowIsTried() = runBlocking {
-        // 同時登入兩個：第一列（第 4 列）PTT 說落跑，按掉、往下一格丟第二列
+        // 同時登入兩個：第一列（第 4 列）PTT 說不在站上，按掉、往下一格丟第二列
         val ptt = twins(askFirst = false)
         val session = connections.connect(ptt)
         assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("twin", "安安") })
@@ -210,7 +210,7 @@ class WaterBallTest {
 
     @Test
     fun aRowThatSaysGoneOnlyAfterTheTextIsAlsoRetried() = runBlocking {
-        // 自己收過水球時，認不得的那一列也問內容，打完才說落跑（不問要不要丟）
+        // 自己收過水球時，認不得的那一列也問內容，打完才說不在站上（不問要不要丟）
         val ptt = twins(askFirst = true)
         val session = connections.connect(ptt)
         assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("twin", "安安") })
@@ -253,7 +253,7 @@ class WaterBallTest {
 
     @Test
     fun theChatWindowOpenedOnTheAllTabSwitchesToTheUser() = runBlocking {
-        // 開在「全部」那頁：輸入列也是「丟friend1: 」（最近有動靜的人），但打字途中別人丟來就換人了，不在這頁丟，Tab 換到 friend1
+        // 開在「全部」那頁：輸入列也是「傳給friend1: 」（最近有動靜的人），但打字途中別人丟來就換人了，不在這頁丟，Tab 換到 friend1
         val ptt = bbs(window = ChatWindow(listOf("friend1", "other"), outcome = SENT_LINE, start = 0))
         val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
@@ -276,7 +276,7 @@ class WaterBallTest {
 
     @Test
     fun goneInTheChatWindowTriesTheList() = runBlocking {
-        // 視窗那頁的連線下站了（他可能還有別的連線）：照名單再丟。`chat_write_deliver` 的錯誤沒有「◆」，也要認得
+        // 視窗那頁的連線下站了（他可能還有別的連線）：照名單再丟。`chat_msg_deliver` 的錯誤沒有「◆」，也要認得
         for (gone in listOf("12:35 ◆ 對方已不在站上了。", "12:35 對方已不在站上了。")) {
             val ptt = bbs(window = ChatWindow(listOf("friend1"), outcome = gone))
             val session = connections.connect(ptt)
@@ -289,7 +289,7 @@ class WaterBallTest {
 
     @Test
     fun aSystemErrorInTheChatWindowIsAFailure() = runBlocking {
-        // `chat_write_deliver` 連不到站方的服務（`MSG_IPC_ERR`），原樣印出來、沒有「◆」：沒丟出去
+        // `chat_msg_deliver` 連不到站方的服務（`MSG_IPC_ERR`），原樣印出來、沒有「◆」：沒丟出去
         val ptt = bbs(window = ChatWindow(listOf("friend1"), outcome = "12:35 系統連線服務異常，請稍候再試。"))
         val session = connections.connect(ptt)
         withTimeout(TEST_TIMEOUT_MS) { session.awaitPage { it is Page.MainMenu } }
@@ -348,7 +348,7 @@ class WaterBallTest {
 
     @Test
     fun aMissIsAFailure() = runBlocking {
-        val ptt = bbs(result = "糟糕! 沒打中! ~>_<~")
+        val ptt = bbs(result = "糟糕! 沒送到! ~>_<~")
         val session = connections.connect(ptt)
         assertEquals(WaterBallResult.FAILED, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
     }
@@ -451,7 +451,7 @@ class WaterBallTest {
 
     @Test
     fun aListThrowIsConfirmedInTheChatWindow() = runBlocking {
-        // 名單上丟完 PTT 馬上重畫名單，「訊息砸過去了」到不了 App：到 Ctrl-R 的訊息視窗看，紀錄裡有自己丟的那句就是送出了
+        // 名單上丟完 PTT 馬上重畫名單，「訊息送出去了」到不了 App：到 Ctrl-R 的訊息視窗看，紀錄裡有自己丟的那句就是送出了
         val ptt = bbs(result = null, window = ChatWindow(listOf("friend1"), outcome = SENT_LINE, history = listOf(SENT_LINE)))
         val session = connections.connect(ptt)
         assertEquals(WaterBallResult.SENT, withTimeout(TEST_TIMEOUT_MS) { session.throwWaterBall("friend1", "安安") })
@@ -525,7 +525,7 @@ class WaterBallTest {
      * 名單上 MySelf（第 [ME_ROW] 列）的呼叫器是 [others]；丟得到的是 friend1 和 MySelf。[myPagerOff]：自己的呼叫器是關閉，按 `w` 先問要不要打開。
      */
     private fun bbs(
-        result: String? = "訊息砸過去了! *^o^*",
+        result: String? = "訊息送出去了! *^o^*",
         others: PagerMode = PagerMode.ON,
         window: ChatWindow? = null,
         myPagerOff: Boolean = false,
@@ -552,15 +552,15 @@ class WaterBallTest {
                 at == "list" && input == "s" -> "search" to replaceRow(list(), 1, "請輸入使用者代號: ")
                 // 沒有這個人：回到名單，游標不動
                 at == "search" && input.endsWith("\r") -> "list" to list()
-                // 自己的呼叫器是關閉（pttbbs `my_write_check_wmsg_status`）：答 n 就回到名單，不問內容
+                // 自己的呼叫器是關閉（pttbbs `chatmsg_check_own_pager`）：答 n 就回到名單，不問內容
                 at == "list" && input == "w" && cursor in THROWABLE && myPagerOff ->
                     "pagerQuestion" to replaceRow(list(), 23, "您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:")
                 at == "pagerQuestion" && input == "n\r" -> "list" to list()
                 at == "list" && input == "w" && cursor in THROWABLE -> {
                     target = THROWABLE.getValue(cursor)
-                    "prompt" to replaceRow(list(), 0, "丟$target:")
+                    "prompt" to replaceRow(list(), 0, "傳給$target:")
                 }
-                at == "prompt" && input == "安安\r" -> "confirm" to replaceRow(list(), 0, "丟$target: 安安 [Y/n]: ")
+                at == "prompt" && input == "安安\r" -> "confirm" to replaceRow(list(), 0, "傳給$target: 安安 [Y/n]: ")
                 // 「[Y/n]」直接按 Enter 也是要丟
                 at == "confirm" && (input == "y\r" || input == "\r") -> when {
                     result == null -> "list" to list()
@@ -603,7 +603,7 @@ class WaterBallTest {
     }
 
     /**
-     * Ctrl-R 開的訊息視窗（pttbbs `chat.c` 的 `chat_ui_write`；[bbs] 用）：分頁是「全部」加 [peers]（「★小主人代號」是小主人那頁），
+     * Ctrl-R 開的訊息視窗（pttbbs `chat.c` 的 `chat_ui_message`；[bbs] 用）：分頁是「全部」加 [peers]（「★小主人代號」是小主人那頁），
      * 開在第 [start] 頁（0 是「全部」），Tab 往右換、最後繞回「全部」。friend1 那頁打內容、Enter：紀錄（原本是 [history]）多一列 [outcome]，
      * 滿 [LOG_ROWS] 列就整個往上捲（`chat_ui_redraw_history`）。
      * [waiting]：開視窗的時候 PTT 正在等一個鍵收掉水球，離開之後還在等。
@@ -623,17 +623,21 @@ class WaterBallTest {
         val peer: String? get() = if (tab == 0) null else peers[tab - 1]
 
         fun screen(): String {
-            val title = peer ?: "全部訊息 (${peers.size} 位對象)"
+            val title = when {
+                peer == null -> "MySelf → 全部 (${peers.size} 位對象)"
+                peer!!.startsWith("★小主人") -> "小天使 → 小主人 ${peer!!.removePrefix("★小主人")}"
+                else -> "MySelf → $peer"
+            }
             val bar = (listOf(if (tab == 0) "[全部]" else " 全部 ") + peers.mapIndexed { i, p -> if (tab == i + 1) "[$p]" else " $p " }).joinToString(" ")
-            // 「全部」那頁的輸入列是最近有動靜的人（`write_ui_active_peer`）
+            // 「全部」那頁的輸入列是最近有動靜的人（`msg_ui_active_peer`）
             val prompt = when {
-                peer == null -> "丟${peers.first()}: "
+                peer == null -> "傳給${peers.first()}: "
                 peer!!.startsWith("★小主人") -> "回答小主人: "
-                else -> "丟$peer: $input"
+                else -> "傳給$peer: $input"
             }
             val shown = log.takeLast(LOG_ROWS)
-            val rows = listOf(" 訊息對話  $title", bar) + shown + List(LOG_ROWS - shown.size) { "" } +
-                listOf("─".repeat(30) + " ^Z 說明 ^C 離開 ", prompt, " 訊息對話  (Tab/S-Tab)切換對象 (^C/空行)離開")
+            val rows = listOf(" 聊天訊息  $title", bar) + shown + List(LOG_ROWS - shown.size) { "" } +
+                listOf("─".repeat(30) + " ^Z 說明 ^C 離開 ", prompt, " 聊天訊息  (Tab/S-Tab)切換對象 (PgUp/PgDn)回顧 (^Z)說明      (^C/空行)離開 ")
             return rows.joinToString("\n")
         }
 
@@ -678,9 +682,9 @@ class WaterBallTest {
                     cursor -= input.length / Keys.UP.length
                     "list" to list()
                 }
-                at == "list" && input == "w" && ids().getOrNull(cursor - FIRST_ROW) == "stranger" -> "prompt" to replaceRow(list(), 0, "丟stranger:")
-                at == "prompt" && input == "安安\r" -> "confirm" to replaceRow(list(), 0, "丟stranger: 安安 [Y/n]: ")
-                at == "confirm" && input == "y\r" -> "list" to replaceRow(list(), 23, "訊息砸過去了! *^o^*")
+                at == "list" && input == "w" && ids().getOrNull(cursor - FIRST_ROW) == "stranger" -> "prompt" to replaceRow(list(), 0, "傳給stranger:")
+                at == "prompt" && input == "安安\r" -> "confirm" to replaceRow(list(), 0, "傳給stranger: 安安 [Y/n]: ")
+                at == "confirm" && input == "y\r" -> "list" to replaceRow(list(), 23, "訊息送出去了! *^o^*")
                 at == "list" && input == Keys.LEFT -> "talk" to QueryUserTest.TALK_MENU
                 at == "talk" && input == Keys.LEFT -> "main" to MAIN_MENU
                 else -> null
@@ -693,13 +697,13 @@ class WaterBallTest {
     }
 
     /**
-     * twin 同時登入兩個（第 4、5 列），PTT 只認第 5 列那個（pttbbs `my_write` 的 `search_ulist_userid`）。
-     * 對第 4 列按 `w`：[askFirst] 是 false 就直接說落跑；true 先問內容、打完才說落跑。
+     * twin 同時登入兩個（第 4、5 列），第 4 列那個連線已經下站了（pttbbs `chatmsg_write` 的 `search_ulist_userid_pid` 找不到）。
+     * 對第 4 列按 `w`：[askFirst] 是 false 就直接說不在站上；true 先問內容、打完才說。
      */
     private fun twins(askFirst: Boolean): FakePtt {
         var at = "main"
         var cursor = FIRST_ROW
-        val gone = " ◆ 糟糕! 對方已落跑了(不在站上)!  [按任意鍵繼續]"
+        val gone = " ◆ 對方已不在站上了。" + " ".repeat(40) + "[按任意鍵繼續]"
         fun list() = usersPage(listOf("alpha", "twin", "twin", "delta"), firstNumber = 1, cursor = cursor)
         return FakePtt(MAIN_MENU) { input ->
             Thread.sleep(LAG_MS)
@@ -711,12 +715,12 @@ class WaterBallTest {
                     "list" to list()
                 }
                 at == "list" && input == "w" && cursor == FIRST_ROW + 1 ->
-                    if (askFirst) "stale" to replaceRow(list(), 0, "丟twin:") else "anykey" to replaceRow(list(), 23, gone)
+                    if (askFirst) "stale" to replaceRow(list(), 0, "傳給twin:") else "anykey" to replaceRow(list(), 23, gone)
                 at == "stale" && input == "安安\r" -> "anykey" to replaceRow(list(), 23, gone)
                 at == "anykey" && input == "\r" -> "list" to list()
-                at == "list" && input == "w" && cursor == FIRST_ROW + 2 -> "prompt" to replaceRow(list(), 0, "丟twin:")
-                at == "prompt" && input == "安安\r" -> "confirm" to replaceRow(list(), 0, "丟twin: 安安 [Y/n]: ")
-                at == "confirm" && input == "y\r" -> "list" to replaceRow(list(), 23, "訊息砸過去了! *^o^*")
+                at == "list" && input == "w" && cursor == FIRST_ROW + 2 -> "prompt" to replaceRow(list(), 0, "傳給twin:")
+                at == "prompt" && input == "安安\r" -> "confirm" to replaceRow(list(), 0, "傳給twin: 安安 [Y/n]: ")
+                at == "confirm" && input == "y\r" -> "list" to replaceRow(list(), 23, "訊息送出去了! *^o^*")
                 at == "list" && input == Keys.LEFT -> "talk" to QueryUserTest.TALK_MENU
                 at == "talk" && input == Keys.LEFT -> "main" to MAIN_MENU
                 else -> null
@@ -760,7 +764,7 @@ class WaterBallTest {
                 "  編號   P 代號         暱稱             故鄉             動態         閒置",
             )
             val blank = List(24 - head.size - rows.size - 1) { "" }
-            val lines = head + rows + blank + " 休閒聊天  (TAB/f)排序/好友 (a/o)交友 (q/w)查詢/丟水球 (t/m)聊天/寫信 (h)說明"
+            val lines = head + rows + blank + " 休閒聊天  (w)傳送訊息 (q)查詢 (→)聊天 (m)寄信 (Tab)排序     (←)離開 (h)說明"
             return lines.mapIndexed { i, line -> if (i == cursor) ">" + line.drop(1) else line }.joinToString("\n")
         }
 

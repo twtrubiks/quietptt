@@ -129,7 +129,7 @@ class FakePtt(
     }
 
     /** 輸入框在第幾列；現在的畫面沒有開著輸入框是 null。 */
-    private fun inputRow(): Int? = shown.lines().takeUnless { it.first().contains("訊息對話") }.orEmpty().indexOfLast { INPUT_ROW.containsMatchIn(it.trimEnd()) }.takeIf { it >= 0 }
+    private fun inputRow(): Int? = shown.lines().takeUnless { it.first().contains("聊天訊息") }.orEmpty().indexOfLast { INPUT_ROW.containsMatchIn(it.trimEnd()) }.takeIf { it >= 0 }
 
     private fun echo(row: Int) {
         val line = shown.lines()[row].trimEnd()
@@ -189,11 +189,11 @@ class FakePtt(
         private val PREFILLED = Regex("標題：\\S")
 
         /**
-         * 開著的輸入框：答 y/n 的、「標題：」「種類：」「主題：」「代號: 」「丟代號:」「文章代碼…: #」這些。
+         * 開著的輸入框：答 y/n 的、「標題：」「種類：」「主題：」「代號: 」「傳給代號:」「文章代碼…: #」這些。
          * 推文的輸入框（「推 代號:」）與 Ctrl-R 的訊息視窗不在這裡，各個測試的腳本自己回顯。
          */
         private val INPUT_ROW = Regex(
-            """(\[([Yy]/[Nn]|[Nn]/[Yy])]\??:?|\([Yy]/[Nn]\)\?\s*\[[nNyY]]|^\s*新?標題：.*|種類：.*|^主題：|代號:|^丟\S+:|看板名稱.*[:：]|新次序:|[?？]\s*\[[A-Za-z]]|#)$""",
+            """(\[([Yy]/[Nn]|[Nn]/[Yy])]\??:?|\([Yy]/[Nn]\)\?\s*\[[nNyY]]|^\s*新?標題：.*|種類：.*|^主題：|代號:|^傳給\S+:|看板名稱.*[:：]|新次序:|[?？]\s*\[[A-Za-z]]|#)$""",
         )
 
         /** 清畫面，然後每一列用 CUP 定位再寫字（不靠換行，滿 80 欄的列也不會捲動）。 */

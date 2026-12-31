@@ -437,21 +437,25 @@ class Session(
      * 登入途中 PTT 要使用者自己看、自己決定、自己打字的畫面，App 不替使用者答，停下來說原因；不是這種畫面回 null：
      * - 使用者條款更新（pttbbs `register.c` 的 `ensure_user_agreement_version`：「使用者條款已經更新, 請重新檢視.」、
      *   「請問您接受這份使用者條款嗎? (yes/no)」）
-     * - 沒有聯絡信箱、或要更新聯絡信箱（`check_register` → `change_contact_email`：標題「E-Mail」「E-Mail 認證」要打信箱）
+     * - 沒有聯絡信箱、或要更新聯絡信箱（`check_register` → `change_contact_email`：標題「【 驗證聯絡信箱 】」要打信箱）
+     * - 太久沒登入、成為閒置帳號（`check_register` → `unlock_inactive_account`：標題「【 閒置帳號 】」，要寄驗證碼到聯絡信箱）
      * - 異常發文確認的問卷（`check_bad_clients`：標題「安全系統 / 異常發文確認」）
      * - 信箱遠超出上限（`check_mailbox_quota` 的 `chkmailbox_tidy_limit`：「您保存信件數目 N 遠超出上限 M, 請整理」，整理到上限以下才放行）
      * - 登入太多次被暫停（「[PTT DDoS/BOT 偵測系統] 帳號 … 暫停連線，約 57 分鐘後恢復。」，真機；logind 的 `activity_resume` 清掉畫面印出來，
      *   不收鍵，過一陣子才關連線）：把那段字接在後面，裡面有要等多久。認「偵測系統」
+     * - 帳號服務不給登入（logind 的 `ACCOUNT_LOCKED_MSG`「密碼錯誤次數過多，帳號暫時鎖定，請稍後再試。」、`PERSON_FAIL_MSG`「帳號系統維護中，暫時無法登入，
+     *   請稍後再試。」，畫在代號下面那列、又回去問代號）：把那一列接在後面。認「帳號暫時鎖定」「帳號系統維護中」
      */
     private fun loginBlocker(screen: Screen): String? {
         val first = screen.lines.first().trim()
         return when {
             screen.lines.any { it.contains("使用者條款已經更新") || it.contains("接受這份使用者條款") } -> LOGIN_NEEDS_AGREEMENT
-            first.startsWith("【") && first.contains("E-Mail") -> LOGIN_NEEDS_EMAIL
+            first.startsWith("【") && first.contains("驗證聯絡信箱") -> LOGIN_NEEDS_EMAIL
+            first.startsWith("【") && first.contains("閒置帳號") -> LOGIN_IDLE_ACCOUNT
             first.contains("異常發文確認") -> LOGIN_NEEDS_ANSWERS
             screen.lines.any { it.contains("遠超出上限") } -> MAILBOX_OVER_LIMIT
             screen.lines.any { it.contains("偵測系統") } -> withScreenText(LOGIN_SUSPENDED, screen)
-            else -> null
+            else -> screen.lines.firstOrNull { it.contains("帳號暫時鎖定") || it.contains("帳號系統維護中") }?.let { "$LOGIN_REFUSED：${it.trim()}" }
         }
     }
 
@@ -477,8 +481,8 @@ class Session(
                     is Page.Login -> {
                         // 密碼錯：第 21 列「密碼不對或無此帳號…」（pttbbs logind 的 `ERR_PASSWD`）
                         page.error?.let { return LoginResult.BadCredentials(it) }
-                        // 開了兩階段驗證：第 21 列問驗證碼（logind 的 `TFA_PROMPT_MSG`），App 不支援
-                        if (page.screen.lines.any { it.contains("兩階段(2FA)") }) return LoginResult.Failed(TWO_FACTOR, page.screen)
+                        // 開了兩步驟驗證：第 21 列「請輸入兩步驟驗證碼(6位限時數字 或8位救援碼):」（logind 的 `TFA_PROMPT_MSG`），App 不支援
+                        if (page.screen.lines.any { it.contains("兩步驟驗證碼") }) return LoginResult.Failed(TWO_FACTOR, page.screen)
                         // 其他是 PTT 還在處理：第 21 列「正在檢查帳號與密碼...」（`draw_check_passwd`，帳密對了還要等 activity.svc 判定）、
                         // 「密碼正確！ 開始登入系統...」（`draw_auth_success`，之後才換到 mbbsd 清畫面），等下一次畫面變化
                     }
@@ -1210,14 +1214,14 @@ class Session(
         return page
     }
 
-    /** 在列表 [list] 上按 [move] 移到那篇、Enter 打開。那篇被刪了（按 Enter PTT 不理，只有 Ctrl-L 重畫的列表）丟 [RefusedException]。 */
+    /** 在列表 [list] 上按 [move] 移到那篇、Enter 打開。那篇被刪了、被隱藏了（按 Enter PTT 不理，只有 Ctrl-L 重畫的列表）丟 [RefusedException]。 */
     private suspend fun enterArticle(list: Page.ArticleList, move: String, article: ArticleRef): Page.ArticleView {
         sendOrTimeout(move + Keys.ENTER + Keys.CTRL_L, list)
         var page = awaitPageWith(DEFAULT_TIMEOUT_MS, ::pageQuiet, list.screen) {
             it is Page.ArticleView || it is Page.PressAnyKey ||
-                (it is Page.ArticleList && it.drawing == Page.Drawing.DONE && it.cursor == (article as? ArticleRef.Numbered)?.index && it.atCursor?.deleted == true)
+                (it is Page.ArticleList && it.drawing == Page.Drawing.DONE && it.cursor == (article as? ArticleRef.Numbered)?.index && it.atCursor?.let { row -> row.deleted || row.hidden } == true)
         }
-        if (page is Page.ArticleList) throw RefusedException("這篇文章已經被刪了", page.screen)
+        if (page is Page.ArticleList) throw RefusedException(if (page.atCursor?.hidden == true) "這篇文章被隱藏了，打不開" else "這篇文章已經被刪了", page.screen)
         if (page is Page.PressAnyKey) page = pressPage(Keys.ENTER, page) { true }
         return page as Page.ArticleView
     }
@@ -2563,23 +2567,23 @@ class Session(
             ?: throw UnexpectedScreenException("在使用者名單上找不到自己，讀不到呼叫器的狀態", list?.screen ?: _screens.value)
 
     /**
-     * 丟一顆水球給 [id]（App 的水球對話頁；pttbbs `userlist` 的 `w` → `call_in` → `my_write`，BePTT 也是從使用者名單丟）：
+     * 丟一顆水球給 [id]（App 的水球對話頁；pttbbs `userlist` 的 `w` → `call_in` → `chatmsg_write`，BePTT 也是從使用者名單丟）：
      * 走到使用者名單、找到對方那一列（同 [pager] 找自己的方法；找不到回 [WaterBallResult.NOT_FOUND]），游標用上下鍵移過去，按 `w`：
-     * 1. 沒反應：對方不收（`iswritable_stat` 的 `WMSG_ACCEPTS`：關閉，或只收好友而你不是）。名單上記號是關閉的不按，直接算不收
-     * 2. 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎[Y/n]？」（自己的呼叫器是關閉時才問，`my_write_check_wmsg_status`）：
+     * 1. 沒反應：對方不收（`chatmsg_writable_stat` 的 `CHATMSG_ACCEPTS`：關閉，或只收好友而你不是）。名單上記號是關閉的不按，直接算不收
+     * 2. 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:」（自己的呼叫器是關閉時才問，`chatmsg_check_own_pager`）：
      *    答 n（不替使用者改呼叫器）；之後沒有問內容就是沒丟（[WaterBallResult.PAGER_OFF]）
-     * 3. 第 0 列「丟代號:」：先對代號（對不上就 Ctrl-C 取消、報錯，不丟給別人），打內容、看到打對了才 Enter（[answer]）
-     * 4. 第 0 列「丟代號: 內容 [Y/n]: 」：答 y
-     * 5. 結果畫在最下面一列（pttbbs `chat.c` 的 `my_write`、`chat_write_deliver`）：「訊息砸過去了」「對方拒收了」「對方不行了」「沒打中」，或任意鍵的「對方已不在站上了。」（按掉）。
-     *    「再補上一粒」「對方已落跑了(不在站上)」現在的原始碼沒有，線上的版本不一定一樣，也認。
+     * 3. 第 0 列「傳給代號:」：先對代號（對不上就 Ctrl-C 取消、報錯，不丟給別人），打內容、看到打對了才 Enter（[answer]）
+     * 4. 第 0 列「傳給代號: 內容 [Y/n]: 」：答 y
+     * 5. 結果畫在最下面一列（pttbbs `chat.c` 的 `chatmsg_write`、`chat_msg_deliver`）：「訊息送出去了」「對方拒收了」「對方不行了」「沒送到」，或任意鍵的「對方已不在站上了。」（按掉）。
+     *    「再補上一粒」「對方已落跑了(不在站上)」原始碼沒有、BePTT 有認，也認。
      *    名單重畫會把它蓋掉，所以從答 y 起每個畫面的最下面一列都看；什麼都沒看到、已經回到名單就當成丟出去了（[WaterBallResult.PROBABLY_SENT]）。
      *    答 y 之後出錯（等不到、畫面不對）回 [WaterBallResult.UNKNOWN]，不丟例外：可能已經丟出去了，呼叫的人不要自動再丟
      *
-     * 對方同時登入好幾個：名單上每個連線一列，`my_write` 只認 `search_ulist_userid` 找到的那一個的 PTT，按到別列它說「對方已落跑了」（現在的原始碼 `search_ulist_userid_pid` 照那一列的連線找，不會這樣）
-     * （自己收過水球時是打完內容才說，不問要不要丟）。所以說落跑就按掉、換名單上同一個代號的下一列再丟，最多 [USER_LIST_SAME_ID_ROWS] 列；
-     * 都說落跑才是 [WaterBallResult.OFFLINE]。跳出認不得的任意鍵訊息把 PTT 的話丟出來。
+     * 對方同時登入好幾個：名單上每個連線一列，`chatmsg_write` 照那一列的連線找人（`search_ulist_userid_pid`），名單的快照裡那個連線可能已經下站了，
+     * 說「對方已不在站上了。」（可能打完內容才說，不問要不要丟）。所以說不在站上就按掉、換名單上同一個代號的下一列再丟，最多 [USER_LIST_SAME_ID_ROWS] 列；
+     * 都說不在站上才是 [WaterBallResult.OFFLINE]。跳出認不得的任意鍵訊息把 PTT 的話丟出來。
      * 這次連線跟 [id] 有過水球（[ballPeers]）：不走名單，先在主選單用 Ctrl-R 回他（[replyWithCtrlR]，快，隱身的人也回得了）；
-     * 回不了、PTT 說落跑才照上面走名單。其他人名單上找不到（[WaterBallResult.NOT_FOUND]）：退回主選單後也試一次 Ctrl-R，那也不行才是找不到。
+     * 回不了、PTT 說不在站上才照上面走名單。其他人名單上找不到（[WaterBallResult.NOT_FOUND]）：退回主選單後也試一次 Ctrl-R，那也不行才是找不到。
      * 小天使、小主人丟來的不在這裡回（[WaterBallResult.ANGEL]）：[id] 不是代號（小天使的是「暱稱小天使」）、是用小主人的身分丟來的人，一個鍵都不按；
      * Ctrl-R 的訊息視窗裡他那頁是小主人的分頁也是（[replyInChatWindow]）。
      * 做完左鍵兩次退回主選單。[text] 只有一列，控制字元拿掉，最多 [WATER_BALL_MAX_BYTES] 個 byte（中文算 2）。
@@ -2607,7 +2611,7 @@ class Session(
         var viaList = inUserList<WaterBallResult>(target) { found ->
             var list = found ?: return@inUserList WaterBallResult.NOT_FOUND
             var result = WaterBallResult.OFFLINE
-            // 對方同時登入好幾個時名單上有好幾列，只有 PTT 認的那一個丟得出去：說落跑就換下一列
+            // 對方同時登入好幾個時名單上有好幾列，有的連線可能已經下站了：說不在站上就換下一列
             for (nth in 0 until USER_LIST_SAME_ID_ROWS) {
                 val row = ScreenParser.userRows(list.screen, target).getOrNull(nth) ?: break
                 result = throwAtRow(list, target, row, message)
@@ -2637,7 +2641,7 @@ class Session(
 
     /**
      * 用 Ctrl-R 回水球（這次連線跟 [target] 有過水球時先走這條；名單上找不到他時也走：隱身的人名單上看不到，卻丟得了水球給你）
-     * （PTT 照那顆水球記的連線找人，不看隱身）。在主選單按 Ctrl-R，開的是蓋滿畫面的訊息視窗（pttbbs `chat.c` 的 `chat_global_key_hook` → `chat_ui_write`），
+     * （PTT 照那顆水球記的連線找人，不看隱身）。在主選單按 Ctrl-R，開的是蓋滿畫面的訊息視窗（pttbbs `chat.c` 的 `chat_global_key_hook` → `chat_ui_message`），
      * 在裡面丟照 [replyInChatWindow]。沒反應：這次連線一則水球紀錄都沒有（`chat_global_key_hook` 不開視窗），回不了（回 null）。
      * 跳出任意鍵的訊息照 [waterBallFailure]，認不得的丟例外；做完 [leaveCtrlR]。
      */
@@ -2692,10 +2696,10 @@ class Session(
     }
 
     /**
-     * 在 Ctrl-R 開的訊息視窗（[opened]）裡丟 [message] 給 [target]（pttbbs `chat.c` 的 `chat_ui_write`、`write_ui_on_input`）：
-     * 第 0 列「訊息對話  代號」是現在這一頁的對象，第 1 列是分頁，中間是紀錄，倒數第 3 列分隔線，倒數第 2 列是輸入列「丟代號: 」。
+     * 在 Ctrl-R 開的訊息視窗（[opened]）裡丟 [message] 給 [target]（pttbbs `chat.c` 的 `chat_ui_message`、`msg_ui_on_input`）：
+     * 第 0 列「聊天訊息  自己 → 代號」是現在這一頁的對象，第 1 列是分頁，中間是紀錄，倒數第 3 列分隔線，倒數第 2 列是輸入列「傳給代號: 」。
      * 1. 開在別人那頁就按 Tab 一頁一頁換，標題與輸入列都是 [target] 才算；繞一圈都沒有回 null。
-     *    「全部訊息」那頁不用：它的對象是最近一個有動靜的人，打字途中別人丟來就換人了
+     *    「全部」那頁不用：它的對象是最近一個有動靜的人，打字途中別人丟來就換人了
      * 2. 打內容，等它出現在輸入列，再按 Enter：視窗不再問要不要丟，直接送
      * 3. 輸入列清空就是處理完了（結果先印、輸入列後畫）。看紀錄裡最後一則「自己丟的或系統訊息」（[chatOutcomes]）：
      *    自己丟的是 [WaterBallResult.SENT]，系統訊息照 [waterBallFailure]；連列號都跟按 Enter 之前一樣就是不知道
@@ -2708,8 +2712,8 @@ class Session(
         val seen = HashSet<String>()
         while (!isChatWith(page.screen, target)) {
             val lines = page.screen.lines
-            // 他是小主人（分頁名「★小主人代號」、輸入列「回答小主人: 」，pttbbs `angel.c` 的 `angel_wmsg_tab_name`）：不回，也不能走名單（會露出自己的代號）
-            if (chatPeer(page.screen).removePrefix("★").equals("小主人$target", ignoreCase = true)) return WaterBallResult.ANGEL
+            // 他是小主人（標題列「小天使 → 小主人 代號」、輸入列「回答小主人: 」，pttbbs `angel.c` 的 `angel_chatmsg_title`）：不回，也不能走名單（會露出自己的代號）
+            if (chatPeer(page.screen).equals("小主人 $target", ignoreCase = true)) return WaterBallResult.ANGEL
             if (seen.size >= MAX_CHAT_TABS || !seen.add(chatTabKey(page.screen))) return null
             page = pressOrNothing(Keys.TAB, page) { isChatReady(it.screen) } ?: return null
         }
@@ -2744,8 +2748,8 @@ class Session(
 
     /**
      * 從名單丟完之後到 Ctrl-R 的訊息視窗確認有沒有丟出去（[throwWaterBall]）：名單上丟成功時 PTT 把那句記進視窗的紀錄
-     * （pttbbs `chat.c` 的 `chat_write_deliver` → `record_outgoing_wmsg`，那個人也排到分頁最前面），失敗（拒收、對方不行了、沒打中）不記；
-     * 結果那一列（「訊息砸過去了!」「糟糕! …」，`outmsg`）卻在送出畫面之前就被重畫的名單蓋掉，到不了 App。
+     * （pttbbs `chat.c` 的 `chat_msg_deliver` → `record_outgoing_msg`，那個人也排到分頁最前面），失敗（拒收、對方不行了、沒送到）不記；
+     * 結果那一列（「訊息送出去了!」「糟糕! …」，`outmsg`）卻在送出畫面之前就被重畫的名單蓋掉，到不了 App。
      * 在主選單按 Ctrl-R，Tab 一頁一頁看標題是 [target] 的頁，紀錄裡有自己丟的 [message]：true；每一頁都看過了沒有：false。
      * Ctrl-R 沒反應也是 false：視窗一個對象、一則紀錄都沒有時 PTT 不開（`chat_global_key_hook`），丟成功的話一定有他。
      * 開出來的不是訊息視窗、Tab 沒反應、畫面認不得：null（不知道）。做完 [leaveCtrlR]。
@@ -2772,22 +2776,22 @@ class Session(
         }
     }
 
-    /** Ctrl-R 的訊息視窗：第 0 列是「 訊息對話  對象」（pttbbs `CHAT_CAP_WRITE`，`vs_draw_hdr2` 沒有【】）。 */
+    /** Ctrl-R 的訊息視窗：第 0 列是「 聊天訊息  自己 → 對象」（pttbbs `CHAT_CAP_MESSAGE`，`vs_draw_hdr2` 沒有【】）。 */
     private fun isChatWindow(screen: Screen): Boolean = screen.lines.first().trimStart().startsWith(CHAT_TITLE)
 
-    /** 訊息視窗畫到輸入列了（倒數第 2 列「丟代號: 」「回答小主人: 」「無對話對象: 」…，最後才畫）。 */
+    /** 訊息視窗畫到輸入列了（倒數第 2 列「傳給代號: 」「回答小主人: 」「無對話對象: 」…，最後才畫）。 */
     private fun isChatReady(screen: Screen): Boolean = isChatWindow(screen) && screen.lines[screen.rows - 2].contains(":")
 
-    /** 訊息視窗現在這一頁的對象：標題列「訊息對話」後面的字。 */
-    private fun chatPeer(screen: Screen): String = screen.lines.first().trim().removePrefix(CHAT_TITLE).trim()
+    /** 訊息視窗現在這一頁的對象：標題列「自己 → 對象」的箭頭後面（pttbbs `msg_ui_header`；「全部 (N 位對象)」、小主人是「小主人 代號」）。 */
+    private fun chatPeer(screen: Screen): String = screen.lines.first().substringAfter('→', "").trim()
 
-    /** 訊息視窗停在 [target] 那頁：標題列與輸入列「丟代號: 」都是他。 */
+    /** 訊息視窗停在 [target] 那頁：標題列與輸入列「傳給代號: 」都是他。 */
     private fun isChatWith(screen: Screen, target: String): Boolean =
         isChatWindow(screen) && chatPeer(screen).equals(target, ignoreCase = true) &&
-            screen.lines[screen.rows - 2].trimStart().startsWith("丟$target:", ignoreCase = true)
+            screen.lines[screen.rows - 2].trimStart().startsWith("$WATER_PROMPT$target:", ignoreCase = true)
 
     /** 訊息視窗輸入列上打到一半的字（[isChatWith] 才能叫）。 */
-    private fun chatInput(screen: Screen, target: String): String = screen.lines[screen.rows - 2].trim().drop("丟$target:".length).trim()
+    private fun chatInput(screen: Screen, target: String): String = screen.lines[screen.rows - 2].trim().drop("$WATER_PROMPT$target:".length).trim()
 
     /**
      * 訊息視窗的紀錄（第 2 列到分隔線前）裡自己丟的與系統訊息，連列號照畫面的順序；別人丟來的「時間 代號: 內容」不算。
@@ -2811,8 +2815,8 @@ class Session(
             if (!isWaterPrompt(page.screen)) return WaterBallResult.PAGER_OFF
         }
         if (page is Page.PressAnyKey && !isWaterPrompt(page.screen)) return waterBallFailure(page.screen.lines.last()) ?: unexpectedAnyKey(page)
-        // 「丟代號:」：整個代號都要對（只看有沒有包含的話，代號是別人代號的一部分也會過）
-        if (!page.screen.lines.first().trimStart().startsWith("丟$target:", ignoreCase = true)) {
+        // 「傳給代號:」：整個代號都要對（只看有沒有包含的話，代號是別人代號的一部分也會過）
+        if (!page.screen.lines.first().trimStart().startsWith("$WATER_PROMPT$target:", ignoreCase = true)) {
             throw UnexpectedScreenException("PTT 問的不是丟給 $target 的水球，沒有丟", page.screen)
         }
         val confirm = answer(message, page) { isWaterConfirm(it.screen) || it is Page.PressAnyKey || it is Page.UserList }
@@ -2832,8 +2836,8 @@ class Session(
             return bottoms.firstNotNullOfOrNull(::waterBallFailure) ?: WaterBallResult.UNKNOWN
         }
         return bottoms.firstNotNullOfOrNull(::waterBallFailure)
-            // 「訊息砸過去了! 」；「再補上一粒! 」pttbbs 現在的原始碼沒有，照認
-            ?: if (bottoms.any { it.contains("砸過去") || it.contains("再補上一粒") }) WaterBallResult.SENT else WaterBallResult.PROBABLY_SENT
+            // 「訊息送出去了! 」；「再補上一粒! 」原始碼沒有、BePTT 有認，也認
+            ?: if (bottoms.any { it.contains("送出去了") || it.contains("再補上一粒") }) WaterBallResult.SENT else WaterBallResult.PROBABLY_SENT
     }
 
     /** 還沒問要不要丟就跳出認不得的任意鍵訊息：沒有丟，把 PTT 的話丟出來（不猜成對方不在站上）。 */
@@ -2842,7 +2846,7 @@ class Session(
         throw UnexpectedScreenException(if (said.isEmpty()) "PTT 沒有問水球的內容，沒有丟" else "PTT 說：$said", page.screen)
     }
 
-    /** 最下面一列是不是丟不出去的訊息（pttbbs `my_write` 的 `outmsg`／`vmsg`）；不是回 null。 */
+    /** 最下面一列是不是丟不出去的訊息（pttbbs `chatmsg_write` 的 `outmsg`／`vmsg`）；不是回 null。 */
     private fun waterBallFailure(bottom: String): WaterBallResult? = when {
         // 「對方已不在站上了。」「糟糕! 對方已落跑了(不在站上)! 」；BePTT 還認「不在線上」
         bottom.contains("落跑") || bottom.contains("不在站上") || bottom.contains("不在線上") -> WaterBallResult.OFFLINE
@@ -2850,18 +2854,18 @@ class Session(
         bottom.contains("拒收") || bottom.contains("防水") -> WaterBallResult.REJECTED
         // 「糟糕! 對方不行了! (收到太多訊息) 」
         bottom.contains("不行了") -> WaterBallResult.FULL
-        // 「糟糕! 沒打中! 」「系統連線服務異常，請稍候再試。」「抱歉，目前系統異常，暫時無法傳送資料。」
-        bottom.contains("沒打中") || bottom.contains("異常") -> WaterBallResult.FAILED
+        // 「糟糕! 沒送到! 」「系統連線服務異常，請稍候再試。」「抱歉，目前系統異常，暫時無法傳送資料。」
+        bottom.contains("沒送到") || bottom.contains("異常") -> WaterBallResult.FAILED
         else -> null
     }
 
-    /** 第 0 列在問水球的內容：「丟代號:」（pttbbs `call_in` 的 `PROMPT_STD`；BePTT 也是認開頭的「丟」、沒有「[Y/n]」）。 */
-    private fun isWaterPrompt(screen: Screen): Boolean = screen.lines.first().trimStart().let { it.startsWith("丟") && !it.contains("[Y/n]") }
+    /** 第 0 列在問水球的內容：「傳給代號:」（pttbbs `call_in` 的 `PROMPT_STD`），沒有「[Y/n]」。 */
+    private fun isWaterPrompt(screen: Screen): Boolean = screen.lines.first().trimStart().let { it.startsWith(WATER_PROMPT) && !it.contains("[Y/n]") }
 
-    /** 第 0 列在問要不要丟：「丟代號: 內容 [Y/n]: 」（pttbbs `my_write_confirm_send` 的 `PROMPT_VERIFY`）。 */
-    private fun isWaterConfirm(screen: Screen): Boolean = screen.lines.first().trimStart().let { it.startsWith("丟") && it.contains("[Y/n]") }
+    /** 第 0 列在問要不要丟：「傳給代號: 內容 [Y/n]: 」（pttbbs `chatmsg_confirm_send` 的 `PROMPT_VERIFY`）。 */
+    private fun isWaterConfirm(screen: Screen): Boolean = screen.lines.first().trimStart().let { it.startsWith(WATER_PROMPT) && it.contains("[Y/n]") }
 
-    /** 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:」（pttbbs `my_write_check_wmsg_status`：自己是關閉時問；BePTT 也認這幾個字）。 */
+    /** 最下面一列「您的呼叫器目前設定為關閉。要打開它嗎?[Y/n]:」（pttbbs `chatmsg_check_own_pager`：自己是關閉時問；BePTT 也認這幾個字）。 */
     private fun isPagerQuestion(screen: Screen): Boolean = screen.lines.last().contains("呼叫器目前設定為關閉")
 
     /**
@@ -3193,8 +3197,11 @@ class Session(
         /** 丟水球時同一個代號最多試名單上的幾列（對方同時登入好幾個）。 */
         const val USER_LIST_SAME_ID_ROWS = 5
 
-        /** Ctrl-R 的訊息視窗的標題（pttbbs `CHAT_CAP_WRITE`）。 */
-        private const val CHAT_TITLE = "訊息對話"
+        /** Ctrl-R 的訊息視窗的標題（pttbbs `CHAT_CAP_MESSAGE`）。 */
+        private const val CHAT_TITLE = "聊天訊息"
+
+        /** 問水球內容的提示、訊息視窗的輸入列，後面接「代號:」（pttbbs `PROMPT_STD`、`PROMPT_VERIFY`）。 */
+        private const val WATER_PROMPT = "傳給"
 
         /** 切呼叫器最多按幾次 `p`（[setPager]）：PTT 輪一圈是三個狀態，按兩次就到得了任何一個。 */
         const val PAGER_PRESSES = 2
@@ -3204,7 +3211,7 @@ class Session(
 
         /**
          * 訊息視窗的系統訊息：時間後面是「◆」（`chat_ui_print_sysmsg` 印的「◆ 對方拒收。」「◆ 對方已不在站上了。」），
-         * 或 `chat_write_deliver` 的錯誤原樣印出來的「糟糕! 沒打中! …」「糟糕! 對方不行了! …」「對方已不在站上了。」「系統連線服務異常，請稍候再試。」。
+         * 或 `chat_msg_deliver` 的錯誤原樣印出來的「糟糕! 沒送到! …」「糟糕! 對方不行了! …」「對方已不在站上了。」「系統連線服務異常，請稍候再試。」。
          */
         private val CHAT_SYSTEM = Regex("""^\d\d:\d\d (◆|糟糕|對方已不在站上|系統連線服務異常)""")
 
@@ -3214,7 +3221,7 @@ class Session(
         /** 紀錄一則最後面的時間（[chatSent] 拿掉它）。 */
         private val TRAILING_TIME = Regex(""" \d\d:\d\d$""")
 
-        /** 一顆水球最多幾個 byte（pttbbs `my_write` 的 `getdata(…, 56, …)`：最多 55，留一格）。 */
+        /** 一顆水球最多幾個 byte（PTT 的輸入框收得下 60 個，pttbbs `chat.c` 的 `CHAT_INPUT_SIZE`；App 留一點餘裕）。 */
         const val WATER_BALL_MAX_BYTES = 54
 
         /** 【個人設定區】裡放名片檔、簽名檔的那一項（pttbbs `userlist`：「My Files 【個人檔案】 (名片,簽名檔...)」）。 */
@@ -3255,12 +3262,14 @@ class Session(
         /** 登入途中 PTT 要使用者自己處理的畫面（[loginBlocker]）。 */
         const val LOGIN_NEEDS_AGREEMENT = "PTT 的使用者條款更新了，要你本人看過、同意才能繼續：請先用其他客戶端登入一次同意條款，再回來用 App"
         const val LOGIN_NEEDS_EMAIL = "PTT 要你先填（或更新）聯絡信箱才能繼續：請先用其他客戶端登入一次填好，再回來用 App"
+        const val LOGIN_IDLE_ACCOUNT = "這個帳號太久沒用，PTT 要寄驗證碼到你的聯絡信箱確認是本人才能繼續：請先用其他客戶端登入一次解除，再回來用 App"
         const val LOGIN_NEEDS_ANSWERS = "PTT 要你先回答「異常發文確認」的問題才能繼續：請先用其他客戶端登入一次回答，再回來用 App"
+        const val LOGIN_REFUSED = "PTT 現在不讓這個帳號登入"
         const val LOGIN_SUSPENDED = "PTT 暫停了這個帳號的登入，請等時間到了再試，這段時間一直重試可能會更久"
         const val MAILBOX_OVER_LIMIT = "信箱的信超過上限，PTT 要先整理（刪掉一些信）才讓你繼續：App 不能刪信，請到終端畫面或用其他客戶端整理信箱"
 
-        /** 帳號開了兩階段驗證（2FA）：App 不支援，登入停在 PTT 問驗證碼的地方。 */
-        const val TWO_FACTOR = "這個帳號開了兩階段驗證（2FA），App 還不支援：請在 PTT 的個人設定關掉兩階段認證，或用其他客戶端登入"
+        /** 帳號開了兩步驟驗證（2FA）：App 不支援，登入停在 PTT 問驗證碼的地方。 */
+        const val TWO_FACTOR = "這個帳號開了兩步驟驗證（2FA），App 還不支援：請在 PTT 的個人設定關掉兩步驟驗證，或用其他客戶端登入"
 
         /** pttbbs `select_read` 找不到時的訊息。 */
         const val NO_RESULTS = "找不到符合條件的文章"
