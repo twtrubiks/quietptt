@@ -530,6 +530,16 @@ class ActionsTest {
     }
 
     @Test
+    fun deleteAPostThatPaysBackItsEarnings() = runBlocking {
+        // 有稿酬的文章：問之前先印「刪除此文會收回稿酬 …」，問題往下推到第 6 列（照原始碼排的）。答 y 之後多一列「支付清潔費 …」
+        val ptt = bbs(LIST, deleteForm = true, deleteFee = true)
+        val session = connections.connect(ptt)
+        val list = withTimeout(TEST_TIMEOUT_MS) { session.deleteArticle("MobileComm", 153897) }
+        assertTrue(list.articles.first { it.index == 153897 }.deleted)
+        assertEquals(listOf("153897\r", "d", "y\r", "\r"), ptt.received)
+    }
+
+    @Test
     fun deleteWithNoReactionFailsQuickly() = runBlocking {
         // 不是自己的文章：PTT 一個字都不回
         val ptt = bbs(LIST, mine = false)
@@ -844,6 +854,7 @@ class ActionsTest {
         mine: Boolean = true,
         deleteNotice: Boolean = false,
         deleteForm: Boolean = false,
+        deleteFee: Boolean = false,
         deleteRemoves: Boolean = false,
         file: List<String> = EDITOR_FILE,
         aidGone: Boolean = false,
@@ -965,9 +976,15 @@ class ActionsTest {
                 // 文章頁「⋮」的「查詢文章資訊」：左鍵退回列表（游標停在剛剛那篇 153909），之後 Enter 再打開
                 at == ARTICLE && input == Keys.LEFT -> LIST
                 at == LIST && input == "\r" + Keys.CTRL_L -> ARTICLE
-                at == LIST_ON_153897 && input == "d" -> if (deleteForm) DELETE_FORM else replaceRow(LIST_ON_153897, 1, "請確定刪除(Y/N)?[N] ")
+                at == LIST_ON_153897 && input == "d" -> when {
+                    deleteFee -> DELETE_FORM_FEE
+                    deleteForm -> DELETE_FORM
+                    else -> replaceRow(LIST_ON_153897, 1, "請確定刪除(Y/N)?[N] ")
+                }
                 // 真機：整個畫面的表單，答 y 之後同一張表單印「已刪除文章。」、任意鍵
                 at == DELETE_FORM && input == "y\r" -> DELETE_FORM_DONE
+                at == DELETE_FORM_FEE && input == "y\r" -> DELETE_FORM_FEE_DONE
+                at == DELETE_FORM_FEE_DONE && input == "\r" -> LIST_DELETED
                 // 看板上人少：刪掉的那列不留，後面的往前移一號（pttbbs `SAFE_ARTICLE_DELETE_NUSER`）
                 at == DELETE_FORM_DONE && input == "\r" -> if (deleteRemoves) LIST_REMOVED else LIST_DELETED
                 // 真機：刪掉之後列表上疊一個「請按任意鍵繼續」（列表沒清掉）
@@ -1086,6 +1103,8 @@ class ActionsTest {
         val DELETE_PROMPT = replaceRow(LIST, 1, "請確定刪除(Y/N)?[N] ")
         val DELETE_FORM = Fixtures.text("delete-form")
         val DELETE_FORM_DONE = Fixtures.text("delete-form-done")
+        val DELETE_FORM_FEE = Fixtures.text("delete-form-fee")
+        val DELETE_FORM_FEE_DONE = Fixtures.text("delete-form-fee-done")
         val DELETED_NOTICE = replaceRow(
             replaceRow(replaceRow(LIST_DELETED, 1, "請確定刪除(Y/N)?[N] y"), 14, "正在刪除文章: [討論] s24u 綠線案例"),
             23,

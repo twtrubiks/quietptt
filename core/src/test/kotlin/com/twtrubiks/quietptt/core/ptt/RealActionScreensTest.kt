@@ -58,9 +58,19 @@ class RealActionScreensTest {
         val done = ScreenParser.parse(Fixtures.screen("delete-form-done"))
         assertTrue("$done", done is Page.PressAnyKey)
         assertEquals("已刪除文章。", done.screen.lines[4].trim())
-        // 要刪的那篇的標題裡有「請確定刪除」也不會認錯：只看第 0 列與第 4 列
+        // 要刪的那篇的標題裡有「請確定刪除」也不會認錯：只看第 0 列與第 4 列以下
         val titled = Screen.of(Fixtures.text("delete-form").lines().mapIndexed { i, line -> if (i == 4) "" else if (i == 2) "$line 請確定刪除" else line }.joinToString("\n"))
         assertFalse(ScreenParser.parse(titled) is Page.DeletePrompt)
+    }
+
+    @Test
+    fun deletingAPostWithEarningsAsksFurtherDown() {
+        // 要收回稿酬的（照原始碼排的）：第 4 列「刪除此文會收回稿酬 …」，問題在第 6 列
+        val form = Fixtures.screen("delete-form-fee")
+        assertTrue(form.lines[6].startsWith("請確定刪除"))
+        assertTrue("${ScreenParser.parse(form)}", ScreenParser.parse(form) is Page.DeletePrompt)
+        val done = ScreenParser.parse(Fixtures.screen("delete-form-fee-done"))
+        assertTrue("$done", done is Page.PressAnyKey)
     }
 
     @Test

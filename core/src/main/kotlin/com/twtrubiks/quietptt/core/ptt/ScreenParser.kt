@@ -447,11 +447,12 @@ object ScreenParser {
     /**
      * 文章列表按 `d`：「請確定刪除(Y/N)?[N] 」（pttbbs `del_post`、`MSG_DEL_NY`）。
      * 兩種問法都認。整個畫面清掉再問的表單（「Ask in a full screen form, below the post to delete」）：第 0 列「刪除文章」（`modlog_form`）、
-     * 第 2 列是要刪的那篇（`show_post_line`）、問題在第 4 列（真機）；或疊在列表上、第 1 列問
+     * 第 2 列是要刪的那篇（`show_post_line`）、問題在第 4 列（真機）；有稿酬的文章第 4 列先印「刪除此文會收回稿酬 …」、問題往下推到第 6 列，
+     * 所以第 4 列以下哪一列都認（那裡只有 PTT 印的字，文章標題在第 2 列）。或疊在列表上、第 1 列問
      */
     private fun deletePrompt(screen: Screen): Page? {
         val overList = screen.lines[1].trimStart().startsWith("請確定刪除")
-        val form = screen.lines[0].trim().startsWith("刪除文章") && screen.lines[4].trimStart().startsWith("請確定刪除")
+        val form = screen.lines[0].trim().startsWith("刪除文章") && screen.lines.drop(4).any { it.trimStart().startsWith("請確定刪除") }
         return if (overList || form) Page.DeletePrompt(screen) else null
     }
 
