@@ -20,6 +20,12 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 - pttbbs：`mail.c` 的 `mail_ui_send_internet`（`7cca8ea7`）：存檔、選簽名檔之後清畫面問「信件即將寄給 … 確定要寄出嗎? (Y/N) [Y]」（讀一個鍵，n 以外都寄出）。
 - 影響：App 約 3 秒後報「可能寄出了」，PTT 還停在那頁等鍵，之後每個操作都說認不出畫面。確定，只在回站外信時。要嘛擋掉站外信的回信，要嘛認這頁。
 
+### A2. 編輯器狀態列的 `aipr` 換成 `aipm`
+
+- App：`ScreenParser` 的 `EDITOR_STATUS` 最後一個字母只認 `r`／`R`。
+- pttbbs：`edit.c`（`803c4c3`）拿掉 Raw 模式，那一格改成 Markdown 的 `m`／`M`：「║插入│aipm║  1:  1」；Markdown 的文章最下面左邊是「編輯 Markdown」。
+- 影響：線上的 ptt.cc 還是 `aipr`（真機），上線之後發文、回文、編輯、寫信的編輯器全部認不出來。
+
 ## B. 要站方開了設定才會發生（PTT2 已經開了）
 
 ### B1. 推噓評分（`CONFIG_RATING`；開 `CONFIG_NEST` 就一定開）
@@ -52,10 +58,6 @@ pttbbs 原始碼（github.com/ptt/pttbbs，比對到 `fd5d8e26`）已經改了�
 
 - `bbs.c` 的 `read_post`（`3f868d13`、`16626e11`）：`FILE_SUSPICIOUS` 的文章先 `more(FN_FILE_SUSPICIOUS_DESC)` 一頁說明，再開文章。列表上這種文章推文數欄空白、作者欄變暗。
 - App 的 `Session.goToArticle` 看到第一個「瀏覽」就當成文章：說明頁被當成整篇（沒有標頭、100%），在說明頁按 X 沒反應，推文會逾時。
-
-### B5. 編輯器狀態列拿掉 `r`（`CONFIG_EDITOR_DBCS_RAW_MODE` 設 0）
-
-- `674d8e2f`：預設 1，狀態列照舊；設 0 變成「║插入│aip║」。App 的 `EDITOR_STATUS` 要四個字母，發文、回文、編輯、寫信的編輯器全部認不出來。
 
 ## 先不修（使用者決定跳過）
 
